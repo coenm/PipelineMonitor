@@ -1,0 +1,92 @@
+<Window x:Class="PipelineMonitor.Desktop.ManagePipelinesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Manage pipelines" Width="740" Height="600" MinWidth="660" MinHeight="480"
+        Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="24">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Manage pipelines" FontSize="23" FontWeight="SemiBold" />
+            <TextBlock Text="Manage local monitoring selections. Nothing is deleted in Azure DevOps."
+                       Style="{StaticResource MutedText}" Margin="0,8,0,14" TextWrapping="Wrap" />
+            <DockPanel Margin="0,0,0,14">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="AddButton" Content="+ Add pipeline" Click="OnAdd" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0" />
+                    <Button x:Name="ReloadButton" Content="Reload list" Click="OnReload" />
+                </StackPanel>
+                <TextBlock Text="{Binding CountLabel}" Style="{StaticResource MutedText}" VerticalAlignment="Center" />
+            </DockPanel>
+        </StackPanel>
+        <Grid x:Name="Editor" Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="250" /></Grid.ColumnDefinitions>
+            <ListBox x:Name="SelectionsList" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}"
+                     Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+                     BorderBrush="{DynamicResource LineBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="Monitored pipeline and run selections">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <Border x:Name="Selection" Background="Transparent" CornerRadius="6" Margin="3" Padding="10">
+                                        <ContentPresenter />
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="Selection" Property="Background" Value="{DynamicResource SelectionBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Selection" Property="Background" Value="{DynamicResource RaisedBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel>
+                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Project}" Style="{StaticResource MutedText}" Margin="0,4,0,4" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding Summary}" Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <Grid Grid.Column="1" Margin="16,0,0,0" IsEnabled="{Binding HasSelection}">
+                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="SELECTED MONITOR" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="{Binding SelectedItem.Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding SelectedItem.Scope}" Style="{StaticResource MutedText}" Margin="0,6,0,14" />
+                    <StackPanel Visibility="{Binding IsLive, Converter={StaticResource VisibleWhenTrue}}">
+                        <CheckBox x:Name="EnabledToggle" Content="Monitoring enabled" IsChecked="{Binding Enabled}" />
+                        <TextBlock Text="Disable to pause polling and notifications for this selection. Resume synchronizes missed changes."
+                                   Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,12" />
+                        <TextBlock Text="Branch filter" />
+                        <TextBox x:Name="BranchInput" Text="{Binding Branch, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding CanEditBranch}" Height="34" MinHeight="0" Padding="8,4"
+                                 Margin="0,6,0,6" AutomationProperties.Name="Monitored branch filter" />
+                        <TextBlock Text="Blank = all branches. Only pipeline selections have a branch filter. Changing it starts a new silent baseline."
+                                   Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+                </ScrollViewer>
+                <StackPanel Grid.Row="1" Margin="0,8,0,0">
+                    <Button x:Name="SaveButton" Content="Save changes" Click="OnSave" Style="{StaticResource PrimaryButton}"
+                            Visibility="{Binding IsLive, Converter={StaticResource VisibleWhenTrue}}" />
+                    <Button x:Name="RemoveButton" Content="Remove selection" Click="OnRemove" Margin="0,8,0,0"
+                            ToolTip="A run stays visible if another selection still follows it. The remove button on a monitor row removes all selections for that pipeline." />
+                </StackPanel>
+            </Grid>
+        </Grid>
+        <DockPanel Grid.Row="2" Margin="0,16,0,0">
+            <Button DockPanel.Dock="Right" Content="Close" Click="OnClose" IsCancel="True" Margin="12,0,0,0" />
+            <TextBlock x:Name="Message" Text="Select a pipeline or run to manage it." Foreground="{DynamicResource AmberBrush}"
+                       TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+        </DockPanel>
+    </Grid>
+</Window>

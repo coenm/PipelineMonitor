@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PipelineMonitor.Core/PipelineMonitor.Core.csproj" />
+    <Project Path="src/PipelineMonitor.AzureDevOps/PipelineMonitor.AzureDevOps.csproj" />
+    <Project Path="src/PipelineMonitor.Desktop/PipelineMonitor.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PipelineMonitor.Desktop.Tests/PipelineMonitor.Desktop.Tests.csproj" />
+  </Folder>
+</Solution>

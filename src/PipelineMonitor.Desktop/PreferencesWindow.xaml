@@ -1,0 +1,63 @@
+<Window x:Class="PipelineMonitor.Desktop.PreferencesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Preferences" Width="480" Height="660" ResizeMode="NoResize" Style="{StaticResource {x:Type Window}}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="26">
+        <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="Make it yours." FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="Use Save / Done to persist settings. Demo settings remain session-only." TextWrapping="Wrap"
+                           Style="{StaticResource MutedText}" Margin="0,8,0,22" />
+                <TextBlock Text="APPEARANCE" Style="{StaticResource SectionLabel}" />
+                <CheckBox Content="Dark theme" IsChecked="{Binding IsDarkTheme}" />
+                <CheckBox Content="Always on top" IsChecked="{Binding AlwaysOnTop}" />
+                <CheckBox x:Name="TaskbarToggle" Content="Show in Windows taskbar" IsChecked="{Binding ShowInTaskbar}" />
+                <TextBlock Text="The system tray icon always remains available." Style="{StaticResource MutedText}" Margin="0,2,0,0" />
+                <DockPanel Margin="0,18,0,10">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding OpacityPercent, StringFormat={}{0:0}%}" Foreground="{DynamicResource AccentBrush}" />
+                    <TextBlock Text="Idle monitor opacity" />
+                </DockPanel>
+                <Slider Minimum="20" Maximum="100" Value="{Binding OpacityPercent}" TickFrequency="5"
+                        IsSnapToTickEnabled="True" AutomationProperties.Name="Monitor opacity" />
+                <TextBlock Text="Hover or focus fades the monitor to 100% in 500 ms. It returns to this setting only when neither applies. This dialog stays readable."
+                           Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,24" />
+                <TextBlock Text="NOTIFICATIONS" Style="{StaticResource SectionLabel}" />
+                <ComboBox ItemsSource="{Binding NotificationChannels}" SelectedItem="{Binding NotificationChannel}"
+                          AutomationProperties.Name="Notification style" />
+                <Button Content="Send test notification" Command="{Binding PreviewNotificationCommand}" Margin="0,12,0,0" HorizontalAlignment="Left" />
+                <TextBlock Text="Windows notifications work while the app is minimized or hidden. Windows settings and Do not disturb control the banner."
+                           Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,10,0,8" />
+                <TextBlock Text="{Binding NotificationStatus}" Foreground="{DynamicResource AmberBrush}"
+                           TextWrapping="Wrap" Margin="0,0,0,16" AutomationProperties.LiveSetting="Polite" />
+                <StackPanel Visibility="{Binding IsLive, Converter={StaticResource VisibleWhenTrue}}">
+                    <TextBlock Text="MONITORING" Style="{StaticResource SectionLabel}" />
+                    <TextBlock Text="Polling only. Push requires a separately configured webhook relay." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                    <TextBlock Text="Active interval (seconds, 5-3600)" Margin="0,10,0,4" />
+                    <TextBox x:Name="ActiveInterval" Text="{Binding ActivePollSeconds}" AutomationProperties.Name="Active polling seconds" />
+                    <TextBlock Text="Idle interval (seconds, 5-3600)" Margin="0,10,0,4" />
+                    <TextBox x:Name="IdleInterval" Text="{Binding IdlePollSeconds}" AutomationProperties.Name="Idle polling seconds" />
+                    <TextBlock Text="AZURE DEVOPS CONNECTION" Style="{StaticResource SectionLabel}" Margin="0,24,0,10" />
+                    <TextBlock Text="Organization name" />
+                    <TextBox x:Name="OrganizationInput" AutomationProperties.Name="Organization name" Margin="0,4,0,10" />
+                    <TextBlock Text="Project name or ID" />
+                    <TextBox x:Name="ProjectInput" AutomationProperties.Name="Project name" Margin="0,4,0,10" />
+                    <TextBlock Text="Personal access token (Build: Read)" />
+                    <PasswordBox x:Name="TokenInput" AutomationProperties.Name="Personal access token" Padding="8" Margin="0,4,0,10"
+                                 Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}" />
+                    <TextBlock Text="Validated over HTTPS, then encrypted with DPAPI for your Windows account. The PAT is never stored in the settings file."
+                               Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                    <StackPanel x:Name="ConnectionActions" Orientation="Horizontal" Margin="0,12,0,12">
+                        <Button Content="Validate and save PAT" Click="OnSaveConnection" Margin="0,0,8,0" />
+                        <Button Content="Delete PAT" Click="OnDeleteConnection" />
+                    </StackPanel>
+                </StackPanel>
+                <TextBlock x:Name="SettingsMessage" Foreground="{DynamicResource AmberBrush}" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+        </ScrollViewer>
+        <Button Grid.Row="1" Content="Save / Done" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right"
+                MinWidth="90" Margin="0,18,0,0" Click="OnDone" />
+    </Grid>
+</Window>

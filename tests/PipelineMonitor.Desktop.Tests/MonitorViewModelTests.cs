@@ -1,0 +1,340 @@
+namespace PipelineMonitor.Desktop.Tests;
+
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using PipelineMonitor.Core;
+using PipelineMonitor.Desktop.ViewModels;
+using Xunit;
+
+public sealed class MonitorViewModelTests
+{
+    [Theory]
+    [InlineData(0, 6, PipelineStatus.Running, 0)]
+    [InlineData(1, 6, PipelineStatus.Running, 1.0 / 6)]
+    [InlineData(6, 6, PipelineStatus.Failed, 1)]
+    [InlineData(0, 0, PipelineStatus.Running, 0)]
+    [InlineData(0, 0, PipelineStatus.Succeeded, 1)]
+    public void StageProgress_ShouldReflectCompletedJobs_WithoutInventingPartialProgress(int completed, int total, PipelineStatus status, double fraction)
+    {
+        var snapshot = new StageSnapshot("deploy", "Deploy", 1, status, null, null, null, "", [])
+        {
+            CompletedJobs = completed, TotalJobs = total,
+        };
+        StageViewModel stage = StageViewModel.FromSnapshot(snapshot, new TestClock().Now);
+        Assert.Equal(fraction, stage.ProgressFraction);
+        Assert.Equal(total > 0 ? $"{completed}/{total} jobs completed" : "Job progress unavailable", stage.ProgressLabel);
+    }
+
+    [Theory]
+    [InlineData(PipelineStatus.Succeeded, "Run succeeded")]
+    [InlineData(PipelineStatus.Failed, "Run failed")]
+    public async Task LiveNotifications_ShouldDeliverSuccessAndFailureOnce_WithoutWindowFocus(PipelineStatus status, string title)
+    {
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider { Runs = [FakePipelineProvider.Run()] };
+        using var engine = new MonitorEngine(provider, new MemoryStateStore(), clock);
+        var notifications = new RecordingWindowsNotifications();
+        var model = new MonitorViewModel(notifications, engine, provider);
+        var cancellation = TestContext.Current.CancellationToken;
+        await model.InitializeAsync(cancellation);
+        await engine.AddAsync(new(FakePipelineProvider.Pipeline), cancellation);
+        await model.RefreshAsync(cancellation);
+        Assert.Empty(notifications.Sent);
+        model.UpdateWindowInteraction(false, false);
+
+        clock.Advance();
+        provider.Runs[0] = provider.Runs[0] with { Status = status, FinishedAt = clock.Now };
+        await model.RefreshAsync(cancellation);
+
+        Assert.Equal(title, Assert.Single(notifications.Sent).Title);
+        Assert.Contains(FakePipelineProvider.Pipeline.Name, notifications.Sent[0].Message);
+        Assert.False(model.HasNotification);
+        clock.Advance();
+        await model.RefreshAsync(cancellation);
+        Assert.Single(notifications.Sent);
+    }
+
+    [Theory]
+    [InlineData(false, false, 0.35)]
+    [InlineData(true, false, 1)]
+    [InlineData(false, true, 0.35)]
+    [InlineData(true, true, 1)]
+    public void Opacity_ShouldIgnoreOrdinaryHoverWithoutStatusBarEntry(bool focused, bool hovered, double expected)
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications()) { OpacityPercent = 35 };
+
+        model.UpdateWindowInteraction(focused, hovered);
+
+        Assert.Equal(expected, model.TargetOpacity);
+        Assert.Equal(35, model.OpacityPercent);
+    }
+
+    [Fact]
+    public void Opacity_ShouldReturnToLatestSetting_OnlyAfterFocusAndHoverEnd()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications()) { OpacityPercent = 30 };
+        model.UpdateWindowInteraction(true, true);
+        model.OpacityPercent = 45;
+        Assert.Equal(1, model.TargetOpacity);
+
+        model.UpdateWindowInteraction(true, false);
+        Assert.Equal(1, model.TargetOpacity);
+
+        model.UpdateWindowInteraction(false, true, true);
+        Assert.Equal(1, model.TargetOpacity);
+        model.UpdateWindowInteraction(false, true, false);
+        Assert.Equal(1, model.TargetOpacity);
+
+        model.UpdateWindowInteraction(false, false);
+        Assert.Equal(0.45, model.TargetOpacity);
+        Assert.Equal(45, model.OpacityPercent);
+        model.UpdateWindowInteraction(false, true);
+        Assert.Equal(0.45, model.TargetOpacity);
+    }
+
+    [Fact]
+    public async Task Topmost_ShouldPersistIndependentlyOfUnsavedPreferences_AndReportWriteFailure()
+    {
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(new FakePipelineProvider(), store, new TestClock());
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine);
+        await model.InitializeAsync(TestContext.Current.CancellationToken);
+        model.AlwaysOnTop = true;
+        model.OpacityPercent = 35;
+        await model.SaveAlwaysOnTopAsync(TestContext.Current.CancellationToken);
+        Assert.True(store.State.Preferences.AlwaysOnTop);
+        Assert.Equal(100, store.State.Preferences.OpacityPercent);
+
+        using var restarted = new MonitorEngine(new FakePipelineProvider(), store, new TestClock());
+        var restored = new MonitorViewModel(new RecordingWindowsNotifications(), restarted);
+        await restored.InitializeAsync(TestContext.Current.CancellationToken);
+        Assert.True(restored.AlwaysOnTop);
+        store.SaveFailure = new System.IO.IOException("Disk unavailable");
+        restored.AlwaysOnTop = false;
+        await Assert.ThrowsAsync<System.IO.IOException>(() => restored.SaveAlwaysOnTopAsync(TestContext.Current.CancellationToken));
+        Assert.True(store.State.Preferences.AlwaysOnTop);
+    }
+
+    [Fact]
+    public void Passthrough_ShouldRequireStatusBarOrFocus_EvenAtFullConfiguredOpacity()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications()) { OpacityPercent = 100 };
+        model.UpdateWindowInteraction(false, true);
+        Assert.False(model.IsInteractive);
+        model.UpdateWindowInteraction(false, true, true);
+        Assert.True(model.IsInteractive);
+        model.UpdateWindowInteraction(false, true);
+        Assert.True(model.IsInteractive);
+        model.UpdateWindowInteraction(false, false);
+        Assert.False(model.IsInteractive);
+        model.UpdateWindowInteraction(true, false);
+        Assert.True(model.IsInteractive);
+    }
+
+    [Fact]
+    public void PassiveOverlay_ShouldRequireTopmost_AndRestoreChromeOnStatusBarEntryOrFocus()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications());
+        Assert.False(model.IsPassiveOverlay);
+        model.AlwaysOnTop = true;
+        Assert.True(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(false, true);
+        Assert.True(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(false, true, true);
+        Assert.False(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(false, true);
+        Assert.False(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(false, false);
+        Assert.True(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(true, false);
+        Assert.False(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(false, false);
+        model.AlwaysOnTop = false;
+        Assert.False(model.IsPassiveOverlay);
+    }
+
+    [Fact]
+    public void CompactViewport_ShouldPreserveDetailsSelectionAndFiltersWhileChangingPresentation()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications());
+        var stage = model.VisiblePipelines[0].Stages[0];
+        model.SelectStageCommand.Execute(stage);
+        model.UpdateViewport(360, 240);
+        Assert.True(model.IsCompact);
+        Assert.False(model.ShowDetails);
+        Assert.Same(stage, model.SelectedStage);
+        Assert.True(model.DetailsOpen);
+        model.UpdateViewport(599, 540);
+        Assert.True(model.IsCompact);
+        model.UpdateViewport(600, 240);
+        Assert.False(model.IsCompact);
+        Assert.True(model.ShowDetails);
+    }
+
+    [Fact]
+    public void Filtering_ShouldCombineSearchAndStatus_AndClearHiddenDetails()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications()) { SearchText = "northstar", Filter = "Needs attention" };
+
+        Assert.Equal(2, model.VisiblePipelines.Count);
+        Assert.All(model.VisiblePipelines, pipeline => Assert.True(pipeline.State is RunState.Failed or RunState.WaitingForApproval));
+
+        model.SearchText = "not a sample pipeline";
+
+        Assert.Empty(model.VisiblePipelines);
+        Assert.Null(model.SelectedPipeline);
+        Assert.Null(model.SelectedStage);
+        Assert.False(model.HasResults);
+    }
+
+    [Fact]
+    public void StageSelection_ShouldSwitchPipelineAndShowTheClickedStage()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications());
+        PipelineViewModel pipeline = Assert.Single(model.VisiblePipelines, pipeline => pipeline.State == RunState.Failed);
+        StageViewModel stage = pipeline.Stages[2];
+        Assert.False(model.DetailsOpen);
+
+        model.SelectStageCommand.Execute(stage);
+
+        Assert.Same(pipeline, model.SelectedPipeline);
+        Assert.Same(stage, model.SelectedStage);
+        Assert.Equal(RunState.Skipped, model.SelectedStage?.State);
+        Assert.True(model.DetailsOpen);
+
+        model.CloseDetailsCommand.Execute(null);
+
+        Assert.False(model.DetailsOpen);
+        Assert.Same(stage, model.SelectedStage);
+
+        model.SelectStageCommand.Execute(stage);
+        model.SearchText = "no matching pipeline";
+
+        Assert.False(model.DetailsOpen);
+        Assert.Null(model.SelectedStage);
+    }
+
+    [Fact]
+    public void Tick_ShouldUpdateRunningAndApprovalTimers_WithoutChangingFinishedRuns()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications());
+        PipelineViewModel approval = Assert.Single(model.VisiblePipelines, pipeline => pipeline.NeedsApproval);
+        PipelineViewModel finished = Assert.Single(model.VisiblePipelines, pipeline => pipeline.State == RunState.Succeeded);
+        string finishedTime = finished.ElapsedLabel;
+
+        model.Tick(TimeSpan.FromSeconds(65));
+
+        Assert.Equal("13:05", approval.ElapsedLabel);
+        Assert.Equal("04:05", approval.ApprovalWaitLabel);
+        Assert.Equal(finishedTime, finished.ElapsedLabel);
+    }
+
+    [Fact]
+    public void CompleteRun_ShouldUpdateStagesAndSummary_AndResetShouldRestoreDemo()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications()) { NotificationChannel = "In-app popup" };
+        PipelineViewModel running = Assert.Single(model.VisiblePipelines, pipeline => pipeline.State == RunState.Running);
+        model.SelectStageCommand.Execute(running.Stages[1]);
+
+        model.CompleteRunCommand.Execute(null);
+
+        Assert.Equal(0, model.RunningCount);
+        Assert.Equal(2, model.HealthyCount);
+        Assert.All(running.Stages, stage => Assert.Equal(RunState.Succeeded, stage.State));
+        Assert.Contains("simulated run", running.Stages[1].Description);
+        Assert.Contains(running.Name, model.Notification);
+        Assert.True(model.HasNotification);
+
+        model.ResetDemoCommand.Execute(null);
+
+        Assert.Equal(1, model.RunningCount);
+        Assert.False(model.HasNotification);
+        Assert.True(model.SelectedStage?.NeedsApproval);
+    }
+
+    [Fact]
+    public void CompleteRun_ShouldRemoveFinishedRunFromRunningFilter()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications()) { Filter = "Running", NotificationChannel = "In-app popup" };
+
+        model.CompleteRunCommand.Execute(null);
+
+        Assert.Empty(model.VisiblePipelines);
+        Assert.Null(model.SelectedStage);
+        Assert.Contains("Run completed", model.Notification);
+    }
+
+    [Theory]
+    [InlineData(false, "Following pipeline")]
+    [InlineData(true, "Following this run only")]
+    public void Adding_ShouldUseRequestedScope_AndRejectDuplicates(bool onlyRun, string tracking)
+    {
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications());
+        var add = new AddPipelineViewModel(monitor) { Query = "Inventory", OnlyThisRun = onlyRun };
+
+        add.AddCommand.Execute(null);
+
+        Assert.Equal(7, monitor.VisiblePipelines.Count);
+        Assert.Equal(tracking, monitor.SelectedPipeline?.TrackingLabel);
+        Assert.Contains("added", add.Message);
+
+        add.AddCommand.Execute(null);
+
+        Assert.Equal(7, monitor.VisiblePipelines.Count);
+        Assert.Contains("already monitored", add.Message);
+    }
+
+    [Fact]
+    public void Catalog_ShouldAcceptOnlyKnownSampleLinks_AndReportInvalidSelection()
+    {
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications());
+        var add = new AddPipelineViewModel(monitor, MockPipelines.Create().Last().SampleLink);
+        Assert.Single(add.Matches);
+
+        add.Query = "https://unrelated.example/pipeline";
+        Assert.Empty(add.Matches);
+        Assert.Null(add.SelectedSample);
+        Assert.Contains("no API request", add.Message);
+
+        add.AddCommand.Execute(null);
+        Assert.Equal(6, monitor.VisiblePipelines.Count);
+        Assert.Contains("Select a sample", add.Message);
+    }
+
+    [Fact]
+    public void WindowsNotifications_ShouldDeliverWithoutAnInAppOverlay()
+    {
+        var notifications = new RecordingWindowsNotifications();
+        var model = new MonitorViewModel(notifications);
+        model.PreviewNotificationCommand.Execute(null);
+        Assert.Equal("Test notification", Assert.Single(notifications.Sent).Title);
+        Assert.False(model.HasNotification);
+        Assert.Contains("Sent to Windows", model.NotificationStatus);
+
+        model.NotificationChannel = "In-app popup";
+        model.PreviewNotificationCommand.Execute(null);
+        Assert.Single(notifications.Sent);
+        Assert.True(model.HasNotification);
+        model.DismissNotificationCommand.Execute(null);
+        Assert.False(model.HasNotification);
+    }
+
+    [Fact]
+    public void WindowsNotificationFailures_ShouldBeReportedInsteadOfClaimingSuccess()
+    {
+        var notifications = new RecordingWindowsNotifications { SendError = new InvalidOperationException("Notifications are disabled.") };
+        var model = new MonitorViewModel(notifications);
+
+        model.PreviewNotificationCommand.Execute(null);
+
+        Assert.Empty(notifications.Sent);
+        Assert.Contains("disabled", model.NotificationStatus);
+        Assert.Contains("Notification error", model.Notification);
+
+        notifications.Fail("Windows rejected the notification.");
+
+        Assert.Contains("rejected", model.NotificationStatus);
+        Assert.Contains("rejected", model.Notification);
+    }
+}

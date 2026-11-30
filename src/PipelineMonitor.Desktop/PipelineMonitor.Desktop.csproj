@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>Assets\PipelineMonitor.ico</ApplicationIcon>
+    <AssemblyTitle>Pipeline Monitor</AssemblyTitle>
+    <Product>Pipeline Monitor</Product>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\PipelineMonitor.Core\PipelineMonitor.Core.csproj" />
+    <ProjectReference Include="..\PipelineMonitor.AzureDevOps\PipelineMonitor.AzureDevOps.csproj" />
+    <PackageReference Include="SimpleInjector" Version="5.5.0" />
+    <PackageReference Include="Microsoft.Toolkit.Uwp.Notifications" Version="7.1.3" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\PipelineMonitor.ico" />
+    <Resource Include="Assets\PipelineMonitor.png" />
+    <Content Include="Assets\PipelineMonitor.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

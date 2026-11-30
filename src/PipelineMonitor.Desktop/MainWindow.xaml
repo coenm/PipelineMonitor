@@ -1,0 +1,457 @@
+<Window x:Class="PipelineMonitor.Desktop.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Pipeline Monitor" Width="780" Height="540"
+        MinWidth="360" MinHeight="240" WindowStartupLocation="CenterScreen"
+        WindowStyle="None" AllowsTransparency="True" Topmost="{Binding AlwaysOnTop}"
+        ShowInTaskbar="{Binding ShowInTaskbar}" Icon="Assets/PipelineMonitor.ico"
+        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop">
+    <Window.Style>
+        <Style TargetType="Window" BasedOn="{StaticResource {x:Type Window}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPassiveOverlay}" Value="True">
+                    <Setter Property="Background" Value="Transparent" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Style>
+    <Window.Resources>
+        <Style x:Key="HideWhenCompact" TargetType="FrameworkElement">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding DataContext.IsCompact, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="FullChrome" TargetType="FrameworkElement" BasedOn="{StaticResource HideWhenCompact}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                    <Setter Property="Opacity" Value="0" />
+                    <Setter Property="IsHitTestVisible" Value="False" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PassiveChrome" TargetType="FrameworkElement">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                    <Setter Property="Opacity" Value="0" />
+                    <Setter Property="IsHitTestVisible" Value="False" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PassiveAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                    <Setter Property="Opacity" Value="0" />
+                    <Setter Property="IsHitTestVisible" Value="False" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" CornerRadius="10" GlassFrameThickness="0" />
+    </shell:WindowChrome.WindowChrome>
+    <Border BorderThickness="1">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsPassiveOverlay}" Value="True">
+                        <Setter Property="BorderBrush" Value="Transparent" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="42" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="28" />
+            </Grid.RowDefinitions>
+            <Border x:Name="TitleBar" Style="{StaticResource PassiveChrome}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Background="{DynamicResource SurfaceBrush}"
+                    MouseLeftButtonDown="OnTitleDrag">
+                <Grid Margin="8,0,6,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Image x:Name="HeaderIcon" Source="/PipelineMonitor.Desktop;component/Assets/PipelineMonitor.png"
+                               Width="20" Height="20" Margin="0,0,4,0"
+                               AutomationProperties.Name="Pipeline Monitor" />
+                        <TextBlock Text="PM" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Grid x:Name="SearchToolbar" Grid.Column="1" Height="28" Margin="8,0" VerticalAlignment="Center"
+                          MouseLeftButtonDown="OnTitleControlsMouseDown">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" /><ColumnDefinition Width="0.85*" MaxWidth="145" />
+                        </Grid.ColumnDefinitions>
+                        <Grid Margin="0,0,4,0">
+                            <TextBox x:Name="SearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     Padding="5,3" FontSize="11" ToolTip="Search pipelines" AutomationProperties.Name="Search monitored pipelines" />
+                            <TextBlock Text="Search..." IsHitTestVisible="False" Margin="6,0" TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource MutedText}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding SearchText}" Value="">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <ComboBox x:Name="StatusFilter" Grid.Column="1" ItemsSource="{Binding Filters}" SelectedItem="{Binding Filter}"
+                                  FontSize="10" Padding="4,2" ToolTip="{Binding Filter}" AutomationProperties.Name="Pipeline status filter" />
+                    </Grid>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" MouseLeftButtonDown="OnTitleControlsMouseDown">
+                        <ToggleButton x:Name="TopmostToggle" Content="&#xE718;" IsChecked="{Binding AlwaysOnTop}"
+                                      Click="OnTopmostClick" Width="24"
+                                      Style="{StaticResource ToolbarToggle}" ToolTip="Always on top" AutomationProperties.Name="Always on top" />
+                        <ToggleButton x:Name="ThemeToggle" Content="&#xE708;" IsChecked="{Binding IsDarkTheme}"
+                                      Style="{StaticResource ToolbarToggle}" Width="24" ToolTip="Dark theme (off = light)" AutomationProperties.Name="Dark theme" Margin="2,0" />
+                        <Button Content="&#xE713;" FontFamily="Segoe Fluent Icons" ToolTip="Preferences" AutomationProperties.Name="Preferences"
+                                Click="OnPreferences" Width="24" Padding="0,7" Margin="0,0,4,0" Background="Transparent" BorderThickness="0" />
+                        <Button Content="&#xE921;" FontFamily="Segoe Fluent Icons" ToolTip="Minimize" AutomationProperties.Name="Minimize"
+                                Click="OnMinimize" Width="24" Padding="0,7" Background="Transparent" BorderThickness="0" />
+                        <Button Content="&#xE922;" FontFamily="Segoe Fluent Icons" ToolTip="Maximize or restore" AutomationProperties.Name="Maximize or restore"
+                                Click="OnMaximize" Width="24" Padding="0,7" Background="Transparent" BorderThickness="0" />
+                        <Button Content="&#xE8BB;" FontFamily="Segoe Fluent Icons" ToolTip="Hide to system tray" AutomationProperties.Name="Hide to system tray"
+                                Click="OnClose" Width="24" Padding="0,7" Background="Transparent" BorderThickness="0" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <Grid Grid.Row="1" Margin="12,10,12,8">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" /><RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <DockPanel x:Name="SummaryBar" Height="28" VerticalAlignment="Center" Style="{StaticResource FullChrome}">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding ResultLabel}" Style="{StaticResource MutedText}" FontSize="10" />
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{Binding RunningCount, StringFormat={}{0} running}" Foreground="{DynamicResource BlueBrush}" FontSize="10" Margin="0,0,14,0" />
+                        <TextBlock Text="{Binding AttentionCount, StringFormat={}{0} need attention}" Foreground="{DynamicResource AmberBrush}" FontSize="10" Margin="0,0,14,0" />
+                        <TextBlock Text="{Binding HealthyCount, StringFormat={}{0} succeeded}" Foreground="{DynamicResource AccentBrush}" FontSize="10" />
+                    </StackPanel>
+                </DockPanel>
+                <Grid Grid.Row="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <Grid>
+                        <ListBox x:Name="PipelineList" ItemsSource="{Binding GroupedPipelines}" SelectedItem="{Binding SelectedPipeline}"
+                                 Background="Transparent" Foreground="{DynamicResource TextBrush}" BorderThickness="0" Padding="0" HorizontalContentAlignment="Stretch"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Monitored pipelines">
+                            <ListBox.Resources>
+                                <Style TargetType="ScrollBar">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                            <Setter Property="Opacity" Value="0" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ListBox.Resources>
+                            <ListBox.GroupStyle>
+                                <GroupStyle>
+                                    <GroupStyle.ContainerStyle>
+                                        <Style TargetType="GroupItem">
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="GroupItem">
+                                                        <StackPanel Margin="0,0,0,2">
+                                                            <Grid Height="22" Margin="0,0,0,2">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" />
+                                                                </Grid.ColumnDefinitions>
+                                                                <ToggleButton IsChecked="{Binding Name.IsExpanded}" Background="Transparent" BorderThickness="0"
+                                                                              Foreground="{DynamicResource TextBrush}"
+                                                                              Padding="2,0" HorizontalContentAlignment="Stretch"
+                                                                              AutomationProperties.Name="{Binding Name.Name}"
+                                                                              ToolTip="{Binding Name.Project}">
+                                                                    <ToggleButton.Template>
+                                                                        <ControlTemplate TargetType="ToggleButton">
+                                                                            <Border x:Name="Header" Background="{TemplateBinding Background}" CornerRadius="4"
+                                                                                    Padding="{TemplateBinding Padding}" BorderThickness="1" BorderBrush="Transparent">
+                                                                                <ContentPresenter />
+                                                                            </Border>
+                                                                            <ControlTemplate.Triggers>
+                                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                                    <Setter TargetName="Header" Property="Background" Value="{DynamicResource RaisedBrush}" />
+                                                                                </Trigger>
+                                                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                                                    <Setter TargetName="Header" Property="BorderBrush" Value="{DynamicResource MutedBrush}" />
+                                                                                </Trigger>
+                                                                                <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                                                                    <Setter TargetName="Header" Property="Background" Value="Transparent" />
+                                                                                    <Setter TargetName="Header" Property="BorderBrush" Value="Transparent" />
+                                                                                </DataTrigger>
+                                                                            </ControlTemplate.Triggers>
+                                                                        </ControlTemplate>
+                                                                    </ToggleButton.Template>
+                                                                    <Grid>
+                                                                        <Grid.ColumnDefinitions><ColumnDefinition Width="18" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                                                        <TextBlock FontFamily="Segoe Fluent Icons" FontSize="10" VerticalAlignment="Center">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock">
+                                                                                    <Setter Property="Text" Value="&#xE76C;" />
+                                                                                    <Style.Triggers>
+                                                                                        <DataTrigger Binding="{Binding Name.IsExpanded}" Value="True"><Setter Property="Text" Value="&#xE70D;" /></DataTrigger>
+                                                                                        <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
+                                                                                            <Setter Property="Opacity" Value="0" />
+                                                                                        </DataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                        <TextBlock Grid.Column="1" Text="{Binding Name.Name}" FontSize="11" FontWeight="SemiBold"
+                                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                        <Border Grid.Column="2" Style="{StaticResource FullChrome}">
+                                                                            <TextBlock Text="{Binding Name.ScopeLabel}" Style="{StaticResource MutedText}" FontSize="9"
+                                                                                       Margin="8,0,4,0" VerticalAlignment="Center" MaxWidth="130" TextTrimming="CharacterEllipsis" />
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </ToggleButton>
+                                                                <Button Grid.Column="1" DataContext="{Binding Name}" Content="&#xE74D;" FontFamily="Segoe Fluent Icons"
+                                                                        Style="{StaticResource PassiveAction}"
+                                                                        Click="OnRemovePipelineGroup" Width="24" Padding="0" Background="Transparent" BorderThickness="0"
+                                                                        Visibility="{Binding FollowsPipeline, Converter={StaticResource VisibleWhenTrue}}"
+                                                                        ToolTip="Stop following this pipeline; pinned runs remain"
+                                                                        AutomationProperties.Name="Stop following pipeline" />
+                                                            </Grid>
+                                                            <ItemsPresenter Visibility="{Binding Name.IsExpanded, Converter={StaticResource VisibleWhenTrue}}" />
+                                                        </StackPanel>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </GroupStyle.ContainerStyle>
+                                </GroupStyle>
+                            </ListBox.GroupStyle>
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <EventSetter Event="MouseDoubleClick" Handler="OnRunDoubleClick" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Margin" Value="12,0,0,2" />
+                                    <Setter Property="Padding" Value="8,2" />
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Card" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                                                        BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                                                    <ContentPresenter />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                                        <Setter TargetName="Card" Property="Background" Value="{DynamicResource SelectionBrush}" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource MutedBrush}" />
+                                                    </Trigger>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                                                            <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource TemplatedParent}}" Value="False" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter TargetName="Card" Property="Background" Value="Transparent" />
+                                                        <Setter TargetName="Card" Property="BorderBrush" Value="Transparent" />
+                                                    </MultiDataTrigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.RowDefinitions><RowDefinition Height="16" /><RowDefinition Height="Auto" MinHeight="12" /></Grid.RowDefinitions>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <Button Grid.Column="3" Grid.RowSpan="2" Content="&#xE74D;" FontFamily="Segoe Fluent Icons"
+                                                Style="{StaticResource PassiveAction}"
+                                                Click="OnRemoveWatch" Width="24" Margin="6,0,0,0" Padding="0" Background="Transparent" BorderThickness="0"
+                                                Visibility="{Binding IsPinned, Converter={StaticResource VisibleWhenTrue}}"
+                                                ToolTip="Stop following this specific run; it may remain if the pipeline is followed"
+                                                AutomationProperties.Name="Unpin run" />
+                                        <DockPanel Margin="0,0,8,0" ToolTip="{Binding SyncStatus}">
+                                            <TextBlock Text="&#xE718;" FontFamily="Segoe Fluent Icons" FontSize="10" Margin="0,0,5,0"
+                                                       Visibility="{Binding IsPinned, Converter={StaticResource VisibleWhenTrue}}" ToolTip="Pinned run" />
+                                            <TextBlock Text="{Binding RunNumber}" FontSize="11" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                        <StackPanel Grid.Column="1" Grid.RowSpan="2" Margin="6,0,8,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding StateLabel}" Style="{StaticResource StatusText}" FontSize="10" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding ElapsedLabel}" Style="{StaticResource MutedText}" FontSize="11"
+                                                       FontFamily="Consolas" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="1" Style="{StaticResource MutedText}" FontSize="10" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock.ToolTip>
+                                                <TextBlock Foreground="#172535">
+                                                    <Run Text="{Binding Project, Mode=OneWay}" /><Run Text=" / " /><Run Text="{Binding Branch, Mode=OneWay}" />
+                                                </TextBlock>
+                                            </TextBlock.ToolTip>
+                                                <Run Text="{Binding Branch, Mode=OneWay}" />
+                                        </TextBlock>
+                                        <ItemsControl Grid.RowSpan="2" Grid.Column="2" ItemsSource="{Binding Stages}" HorizontalAlignment="Right" MaxWidth="220"
+                                                      VerticalAlignment="Center" Style="{StaticResource HideWhenCompact}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><WrapPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                        <Button Style="{StaticResource StageButton}" Margin="3,0" MouseDoubleClick="OnStageDoubleClick"
+                                                                Click="OnStageClick" AutomationProperties.Name="{Binding Name}"
+                                                                AutomationProperties.HelpText="{Binding HelpText}">
+                                                            <Button.ToolTip>
+                                                                <StackPanel>
+                                                                    <TextBlock Text="{Binding Name}" Foreground="#172535" FontWeight="Bold" />
+                                                                    <TextBlock Text="{Binding StateLabel}" Foreground="#172535" />
+                                                                    <TextBlock Text="{Binding ProgressLabel}" Foreground="#172535" />
+                                                                    <TextBlock Text="Double-click to open stage in Azure DevOps" Foreground="#172535" />
+                                                                </StackPanel>
+                                                            </Button.ToolTip>
+                                                        </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasResults}" Value="False"><Setter Property="Visibility" Value="Visible" /></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="No matching pipelines" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="Try another name, branch or status." Style="{StaticResource MutedText}" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Grid>
+                    <Border x:Name="DetailsPanel" Grid.Column="1" Width="244" Margin="10,0,0,0"
+                            Visibility="{Binding ShowDetails, Converter={StaticResource VisibleWhenTrue}}"
+                            Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource LineBrush}"
+                            BorderThickness="1" CornerRadius="7" Style="{StaticResource PassiveChrome}">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="12">
+                            <StackPanel Visibility="{Binding HasSelection, Converter={StaticResource VisibleWhenTrue}}">
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button x:Name="CloseDetailsButton" DockPanel.Dock="Right" Content="&#x00D7;" Command="{Binding CloseDetailsCommand}"
+                                            ToolTip="Close details" AutomationProperties.Name="Close stage details" Padding="5,0"
+                                            BorderThickness="0" Background="Transparent" />
+                                    <TextBlock Text="STAGE DETAILS" Style="{StaticResource SectionLabel}" Margin="0" VerticalAlignment="Center" />
+                                </DockPanel>
+                                <TextBlock Text="{Binding SelectedPipeline.Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding SelectedPipeline.RunNumber}" Style="{StaticResource MutedText}" Margin="0,6,0,0" />
+                                <TextBlock Text="{Binding SelectedPipeline.TrackingLabel}" Style="{StaticResource MutedText}" Margin="0,4,0,12" />
+                                <TextBlock Text="{Binding SelectedPipeline.SyncStatus}" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                <Button Content="Open in Azure DevOps" Click="OnOpenRun" Margin="0,0,0,10"
+                                        Visibility="{Binding IsLive, Converter={StaticResource VisibleWhenTrue}}" />
+                                <Border Background="{DynamicResource RaisedBrush}" CornerRadius="6" Padding="10" DataContext="{Binding SelectedStage}">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" />
+                                        <TextBlock Text="{Binding StateLabel}" Style="{StaticResource StatusText}" Margin="0,6,0,0" />
+                                        <TextBlock Text="{Binding Duration}" Style="{StaticResource MutedText}" Margin="0,8,0,0" />
+                                    </StackPanel>
+                                </Border>
+                                <Border BorderBrush="{DynamicResource AmberBrush}" BorderThickness="2,0,0,0" Padding="10,0" Margin="0,12,0,0"
+                                        Visibility="{Binding SelectedStage.NeedsApproval, Converter={StaticResource VisibleWhenTrue}}">
+                                    <StackPanel>
+                                        <TextBlock Text="Waiting for approval" Foreground="{DynamicResource AmberBrush}" FontWeight="SemiBold" />
+                                        <TextBlock Style="{StaticResource MutedText}" Margin="0,6,0,0">
+                                            <Run Text="Waiting " /><Run Text="{Binding SelectedPipeline.ApprovalWaitLabel, Mode=OneWay}" />
+                                        </TextBlock>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="{Binding SelectedStage.Description}" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" FontSize="11" Margin="0,12,0,12" LineHeight="17" />
+                                <TextBlock Text="JOBS &amp; CONTEXT" Style="{StaticResource SectionLabel}" />
+                                <ItemsControl ItemsSource="{Binding SelectedStage.Jobs}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1" Padding="0,9">
+                                                <TextBlock Text="{Binding}" TextWrapping="Wrap" FontSize="12" />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="Click any stage to inspect it. Stages shown side by side may run in parallel."
+                                           TextWrapping="Wrap" Style="{StaticResource MutedText}" Margin="0,20,0,0" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+                </Grid>
+            </Grid>
+            <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="12,0"
+                    Background="Transparent" MouseEnter="OnStatusBarMouseEnter">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsPassiveOverlay}" Value="True">
+                                <Setter Property="BorderBrush" Value="Transparent" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <Grid>
+                <DockPanel x:Name="StatusBarContents" Style="{StaticResource PassiveChrome}">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="AddPipelineButton" Content="Add pipeline" Click="OnAddPipeline"
+                                Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0" />
+                        <Button x:Name="ManagePipelinesButton" Content="Manage" Click="OnManagePipelines"
+                                Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0"
+                                ToolTip="Manage monitored pipelines and runs" AutomationProperties.Name="Manage pipelines" />
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="{Binding IsDemo, Converter={StaticResource VisibleWhenTrue}}">
+                        <Button Content="Complete demo run" Command="{Binding CompleteRunCommand}" Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0" />
+                        <Button Content="Reset" Command="{Binding ResetDemoCommand}" Padding="6,3" FontSize="10" Margin="8,0,0,0" Background="Transparent" BorderThickness="0" />
+                    </StackPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"
+                                Visibility="{Binding IsLive, Converter={StaticResource VisibleWhenTrue}}">
+                        <Button Content="Refresh" Click="OnRefresh" Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0" />
+                        <Button Content="Open" Click="OnOpenRun" IsEnabled="{Binding HasSelection}" Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0" />
+                        <Border Style="{StaticResource HideWhenCompact}">
+                            <Button Content="{Binding SelectedPipeline.RemoveLabel}" Click="OnRemoveWatch" IsEnabled="{Binding HasSelection}"
+                                    Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{Binding MonitorStatus}" ToolTip="{Binding MonitorStatus}" TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource MutedText}" FontSize="10" VerticalAlignment="Center" />
+                </DockPanel>
+                    <Border x:Name="OverlayActivationHint" HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Background="{DynamicResource RaisedBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="10,2"
+                            Visibility="{Binding IsPassiveOverlay, Converter={StaticResource VisibleWhenTrue}}">
+                        <TextBlock Text="Hover to interact" FontSize="10" Foreground="{DynamicResource TextBrush}" />
+                    </Border>
+                </Grid>
+            </Border>
+            <Border Grid.RowSpan="3" Width="330" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,40"
+                    Background="{DynamicResource RaisedBrush}" BorderBrush="{DynamicResource AccentBrush}" BorderThickness="1"
+                    Padding="12" Visibility="{Binding HasNotification, Converter={StaticResource VisibleWhenTrue}}">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="CornerRadius" Value="12" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding NotificationChannel}" Value="Windows notification">
+                                <Setter Property="CornerRadius" Value="3" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Content="&#x00D7;" Command="{Binding DismissNotificationCommand}"
+                                AutomationProperties.Name="Dismiss notification" Padding="6,0" Background="Transparent" BorderThickness="0" />
+                        <TextBlock Text="PIPELINE MONITOR" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <TextBlock Text="{Binding Notification}" TextWrapping="Wrap" LineHeight="23" />
+                </StackPanel>
+            </Border>
+        </Grid>
+    </Border>
+</Window>
