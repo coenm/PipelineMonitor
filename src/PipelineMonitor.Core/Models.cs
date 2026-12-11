@@ -52,6 +52,9 @@ public sealed record MonitorPreferences
     public bool DarkTheme { get; init; } = true;
     public bool AlwaysOnTop { get; init; }
     public bool ShowInTaskbar { get; init; } = true;
+    public bool ShowHoverButton { get; init; } = true;
+    public double? HoverButtonLeft { get; init; }
+    public double? HoverButtonTop { get; init; }
     public double OpacityPercent { get; init; } = 100;
     public string NotificationChannel { get; init; } = "Windows notification";
     public int ActivePollSeconds { get; init; } = 15;
@@ -59,6 +62,12 @@ public sealed record MonitorPreferences
 
     public void Validate()
     {
+        if (HoverButtonLeft.HasValue != HoverButtonTop.HasValue ||
+            (HoverButtonLeft is double left && !double.IsFinite(left)) ||
+            (HoverButtonTop is double top && !double.IsFinite(top)))
+        {
+            throw new ArgumentException("Hover button coordinates must be a pair of finite numbers.");
+        }
         if (ActivePollSeconds is < 5 or > 3600 || IdlePollSeconds is < 5 or > 3600)
         {
             throw new ArgumentException("Polling intervals must be between 5 and 3600 seconds.");

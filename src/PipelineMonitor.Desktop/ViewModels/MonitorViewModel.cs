@@ -26,6 +26,7 @@ public sealed class MonitorViewModel : ObservableObject
     private bool _isDarkTheme = true;
     private bool _alwaysOnTop;
     private bool _showInTaskbar = true;
+    private bool _showHoverButton = true;
     private double _opacityPercent = 100;
     private bool _hasWindowFocus;
     private bool _hoverRevealed;
@@ -94,6 +95,9 @@ public sealed class MonitorViewModel : ObservableObject
             ConnectionProject = Engine.State.Watches.FirstOrDefault()?.Pipeline.Project ?? string.Empty;
             IsDarkTheme = preferences.DarkTheme;
             ShowInTaskbar = preferences.ShowInTaskbar;
+            ShowHoverButton = preferences.ShowHoverButton;
+            HoverButtonLeft = preferences.HoverButtonLeft;
+            HoverButtonTop = preferences.HoverButtonTop;
             AlwaysOnTop = preferences.AlwaysOnTop;
             OpacityPercent = preferences.OpacityPercent;
             NotificationChannel = preferences.NotificationChannel;
@@ -152,6 +156,7 @@ public sealed class MonitorViewModel : ObservableObject
                 DarkTheme = IsDarkTheme, AlwaysOnTop = AlwaysOnTop, ShowInTaskbar = ShowInTaskbar,
                 OpacityPercent = OpacityPercent, NotificationChannel = NotificationChannel,
                 ActivePollSeconds = ActivePollSeconds, IdlePollSeconds = IdlePollSeconds,
+                ShowHoverButton = ShowHoverButton, HoverButtonLeft = HoverButtonLeft, HoverButtonTop = HoverButtonTop,
             }, cancellationToken);
         }
     }
@@ -162,6 +167,20 @@ public sealed class MonitorViewModel : ObservableObject
         {
             await Engine.SetAlwaysOnTopAsync(AlwaysOnTop, cancellationToken);
         }
+
+    }
+
+    public double? HoverButtonLeft { get; private set; }
+    public double? HoverButtonTop { get; private set; }
+
+    public async Task SaveHoverButtonPositionAsync(double left, double top, CancellationToken cancellationToken)
+    {
+        if (Engine is not null)
+        {
+            await Engine.SaveHoverButtonPositionAsync(left, top, cancellationToken);
+        }
+        HoverButtonLeft = left;
+        HoverButtonTop = top;
     }
 
     public void ReportBackendError(string message)
@@ -402,6 +421,12 @@ public sealed class MonitorViewModel : ObservableObject
         set => SetProperty(ref _showInTaskbar, value);
     }
 
+    public bool ShowHoverButton
+    {
+        get => _showHoverButton;
+        set => SetProperty(ref _showHoverButton, value);
+    }
+
     public double OpacityPercent
     {
         get => _opacityPercent;
@@ -421,12 +446,12 @@ public sealed class MonitorViewModel : ObservableObject
     public bool IsPassiveOverlay => AlwaysOnTop && !IsInteractive;
     public double TargetOpacity => IsInteractive ? 1 : WindowOpacity;
 
-    public void UpdateWindowInteraction(bool hasFocus, bool isPointerOverWindow, bool isPointerOverStatusBar = false)
+    public void UpdateWindowInteraction(bool hasFocus, bool isPointerOverWindow, bool isPointerOverActivationButton = false)
     {
         double previousTarget = TargetOpacity;
         bool wasInteractive = IsInteractive;
         _hasWindowFocus = hasFocus;
-        _hoverRevealed = isPointerOverWindow && (_hoverRevealed || isPointerOverStatusBar);
+        _hoverRevealed = isPointerOverWindow && (_hoverRevealed || (ShowHoverButton && isPointerOverActivationButton));
         if (wasInteractive != IsInteractive)
         {
             OnPropertyChanged(nameof(IsInteractive));

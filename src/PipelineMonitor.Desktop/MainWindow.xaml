@@ -385,7 +385,7 @@
                 </Grid>
             </Grid>
             <Border x:Name="StatusBar" Grid.Row="2" BorderThickness="0,1,0,0" Padding="12,0"
-                    Background="Transparent" MouseEnter="OnStatusBarMouseEnter">
+                    Background="Transparent">
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
@@ -422,12 +422,6 @@
                     <TextBlock Text="{Binding MonitorStatus}" ToolTip="{Binding MonitorStatus}" TextTrimming="CharacterEllipsis"
                                Style="{StaticResource MutedText}" FontSize="10" VerticalAlignment="Center" />
                 </DockPanel>
-                    <Border x:Name="OverlayActivationHint" HorizontalAlignment="Center" VerticalAlignment="Center"
-                            Background="{DynamicResource RaisedBrush}" BorderBrush="{DynamicResource AccentBrush}"
-                            BorderThickness="1" CornerRadius="8" Padding="10,2"
-                            Visibility="{Binding IsPassiveOverlay, Converter={StaticResource VisibleWhenTrue}}">
-                        <TextBlock Text="Hover to interact" FontSize="10" Foreground="{DynamicResource TextBrush}" />
-                    </Border>
                 </Grid>
             </Border>
             <Border Grid.RowSpan="3" Width="330" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,12,40"

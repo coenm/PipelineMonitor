@@ -70,6 +70,13 @@ public sealed class WpfPreviewTests
                 var themeToggle = Assert.IsType<ToggleButton>(window.FindName("ThemeToggle"));
                 window.UpdateLayout();
                 Assert.True(window.IsVisible);
+                model.ShowHoverButton = false;
+                window.Hide();
+                SendMessage(new WindowInteropHelper(window).Handle, 0x312, new IntPtr(0x504D), IntPtr.Zero);
+                Flush(window);
+                Assert.True(window.IsVisible);
+                Assert.True(model.IsInteractive);
+                model.ShowHoverButton = true;
                 Assert.NotNull(window.Icon);
                 var headerIcon = Assert.IsType<Image>(window.FindName("HeaderIcon"));
                 Assert.Equal(256, Assert.IsAssignableFrom<BitmapSource>(headerIcon.Source).PixelWidth);
@@ -566,7 +573,7 @@ public sealed class WpfPreviewTests
 
                 var statusBar = Assert.IsType<Border>(window.FindName("StatusBar"));
                 Assert.NotNull(statusBar.Background);
-                MoveCursor(statusBar.PointToScreen(new Point(50, 12)));
+                MoveCursor(GetActivationButton(window).PointToScreen(new Point(30, 10)));
                 PumpFor(TimeSpan.FromMilliseconds(600));
                 Assert.Equal(1, window.Opacity, 3);
                 Assert.False(window.IsActive);
@@ -578,6 +585,28 @@ public sealed class WpfPreviewTests
                 var row = Assert.Single(Descendants<ListBoxItem>(list));
                 RaiseDoubleClick(row, row, MouseButton.Left);
                 Assert.Equal(model.VisiblePipelines[0].BrowserLink, Assert.Single(browser.Opened));
+                var floating = GetActivationWindow(window);
+                double originalLeft = floating.Left;
+                double monitorLeft = window.Left;
+                Point dragStart = GetActivationButton(window).PointToScreen(new Point(30, 10));
+                MoveCursor(dragStart);
+                PumpFor(TimeSpan.FromMilliseconds(80));
+                Task drag = Task.Run(() =>
+                {
+                    Thread.Sleep(150);
+                    MoveCursor(new Point(dragStart.X + 40, dragStart.Y + 20));
+                    Thread.Sleep(150);
+                    MouseEvent(0x04, 0, 0, 0, UIntPtr.Zero);
+                });
+                MouseEvent(0x02, 0, 0, 0, UIntPtr.Zero);
+                PumpFor(TimeSpan.FromMilliseconds(500));
+                await drag;
+                await floating.PendingSave;
+                Assert.NotEqual(originalLeft, floating.Left);
+                Assert.Equal(monitorLeft, window.Left);
+                Assert.Equal(floating.Left, store.State.Preferences.HoverButtonLeft);
+                Assert.Equal(floating.Top, store.State.Preferences.HoverButtonTop);
+                Assert.False(window.IsActive, "Dragging the floating button must not take focus.");
                 MoveCursor(new Point(20, 20));
                 window.Hide();
                 PumpFor(TimeSpan.FromMilliseconds(600));
@@ -691,22 +720,22 @@ public sealed class WpfPreviewTests
             Flush(overlay);
             Point rowPosition = Assert.Single(Descendants<ListBoxItem>(overlay)).PointToScreen(new Point());
 
-            var activationHint = Assert.IsType<Border>(overlay.FindName("OverlayActivationHint"));
+            var activationHint = GetActivationButton(overlay);
             Point activationPoint = activationHint.PointToScreen(new Point(30, 10));
             text.Select(0, 0);
             MoveCursor(text.PointToScreen(new Point(5, 15)));
             MouseEvent(0x02, 0, 0, 0, UIntPtr.Zero);
             PumpFor(TimeSpan.FromMilliseconds(60));
-            MoveCursor(activationPoint);
+            MoveCursor(Assert.IsType<Border>(overlay.FindName("StatusBar")).PointToScreen(new Point(30, 10)));
             PumpFor(TimeSpan.FromMilliseconds(150));
-            Assert.False(model.IsInteractive, "Dragging across the statusbar must not interrupt the underlying selection.");
+            Assert.False(model.IsInteractive, "The old statusbar must not activate the monitor.");
             MouseEvent(0x04, 0, 0, 0, UIntPtr.Zero);
             MoveCursor(activationPoint);
             PumpFor(TimeSpan.FromMilliseconds(700));
             Assert.Equal(1, overlay.Opacity, 3);
             Assert.False(overlay.IsActive);
             Assert.False(model.IsPassiveOverlay);
-            Assert.False(activationHint.IsVisible);
+            Assert.True(activationHint.IsVisible, "The detached button remains available for dragging while interacting.");
             Assert.Equal(1, Assert.IsType<Border>(overlay.FindName("TitleBar")).Opacity);
             Assert.Equal(1, Assert.IsType<DockPanel>(overlay.FindName("StatusBarContents")).Opacity);
             Assert.Equal(255, ReadPixel(overlay, 5, 20).A);
@@ -725,8 +754,18 @@ public sealed class WpfPreviewTests
             Assert.Equal(model.VisiblePipelines[0].BrowserLink, Assert.Single(browser.Opened));
             MoveCursor(new Point(20, 20));
             underlying.Activate();
-            PumpFor(TimeSpan.FromMilliseconds(700));
+            PumpFor(TimeSpan.FromMilliseconds(2700));
             Assert.NotEqual(0, GetWindowLong(new WindowInteropHelper(overlay).Handle, -20) & 0x20);
+            model.ShowHoverButton = false;
+            Flush(overlay);
+            Assert.False(activationHint.IsVisible);
+            overlay.ShowAndActivate();
+            Flush(overlay);
+            Assert.True(model.IsInteractive);
+            overlay.WindowState = WindowState.Minimized;
+            model.ShowHoverButton = true;
+            Flush(overlay);
+            Assert.False(activationHint.IsVisible);
         }
         finally
         {
@@ -755,10 +794,9 @@ public sealed class WpfPreviewTests
         Assert.True(row.IsSelected);
         Assert.Equal(Assert.IsType<SolidColorBrush>(window.FindResource("SelectionBrush")).Color, Assert.IsType<SolidColorBrush>(card.Background).Color);
         Assert.Equal(Assert.IsType<SolidColorBrush>(window.FindResource("AccentBrush")).Color, Assert.IsType<SolidColorBrush>(card.BorderBrush).Color);
-        var hint = Assert.IsType<Border>(window.FindName("OverlayActivationHint"));
+        var hint = GetActivationButton(window);
         Assert.True(hint.IsVisible);
-        Point hintPoint = hint.TranslatePoint(new Point(5, 5), window);
-        Assert.InRange(ReadPixel(window, (int)hintPoint.X, (int)hintPoint.Y).A, (byte)80, (byte)100);
+        Assert.NotSame(window, Window.GetWindow(hint));
         Assert.Contains(RenderPixels(row).Where((_, index) => index % 4 == 3), alpha => alpha > 0);
         Button completedStage = Assert.Single(Descendants<Button>(row), button => button.DataContext is StageViewModel { State: RunState.Succeeded });
         Point dotCenter = completedStage.TranslatePoint(new Point(11, 11), window);
@@ -769,6 +807,15 @@ public sealed class WpfPreviewTests
 
     [DllImport("user32.dll", EntryPoint = "mouse_event")]
     private static extern void MouseEvent(uint flags, uint x, uint y, uint data, UIntPtr extraInfo);
+
+    private static OverlayActivationWindow GetActivationWindow(MainWindow owner) =>
+        Assert.Single(Application.Current.Windows.OfType<OverlayActivationWindow>(), window => window.Owner == owner);
+
+    private static Border GetActivationButton(MainWindow owner) =>
+        Assert.IsType<Border>(GetActivationWindow(owner).FindName("ActivationButton"));
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
 
     private static void RaiseDoubleClick(Control control, object source, MouseButton button)
     {

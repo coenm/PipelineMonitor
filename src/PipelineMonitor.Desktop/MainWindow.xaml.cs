@@ -22,7 +22,10 @@ public partial class MainWindow : Window
     private readonly MonitorViewModel _viewModel;
     private readonly IBrowserService _browser;
     private readonly WindowMousePassthrough _mousePassthrough;
+    private readonly OverlayActivationWindow _activationWindow;
+    private GlobalActivationHotkey? _activationHotkey;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _hoverExitTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _stageClickTimer = new() { Interval = TimeSpan.FromMilliseconds(System.Windows.Forms.SystemInformation.DoubleClickTime) };
     private (string RunKey, string StageKey)? _pendingStage;
     private readonly Stopwatch _clock = new();
@@ -39,7 +42,13 @@ public partial class MainWindow : Window
         _viewModel = viewModel;
         _browser = browser;
         InitializeComponent();
-        _mousePassthrough = new(this, StatusBar, () => _viewModel.UpdateWindowInteraction(IsActive, true, true), _viewModel.ReportBackendError);
+        _activationWindow = new(viewModel);
+        _mousePassthrough = new(this, _activationWindow.ActivationButton,
+            () => _activationWindow.IsVisible && !_activationWindow.IsDragging,
+            () => _viewModel.UpdateWindowInteraction(IsActive, true, true), _viewModel.ReportBackendError);
+        _activationWindow.MouseEnter += OnWindowInteractionChanged;
+        _activationWindow.MouseLeave += OnWindowInteractionChanged;
+        _hoverExitTimer.Tick += (_, _) => { _hoverExitTimer.Stop(); UpdateWindowInteraction(); };
         DataContext = viewModel;
         viewModel.PropertyChanged += OnViewModelChanged;
         _timer.Tick += OnTick;
@@ -52,7 +61,7 @@ public partial class MainWindow : Window
         MouseEnter += OnWindowInteractionChanged;
         MouseLeave += OnWindowInteractionChanged;
         StateChanged += OnWindowInteractionChanged;
-        IsVisibleChanged += (_, _) => UpdateWindowInteraction();
+        IsVisibleChanged += (_, _) => { UpdateActivationWindow(); UpdateWindowInteraction(); };
         SourceInitialized += (_, _) => _mousePassthrough.Update(_viewModel.IsInteractive);
         SizeChanged += (_, _) => _viewModel.UpdateViewport(ActualWidth, ActualHeight);
     }
@@ -65,6 +74,12 @@ public partial class MainWindow : Window
         AnimateOpacity();
         _refreshTask = _viewModel.InitializeAsync(_lifetime.Token);
         await _refreshTask;
+        _activationHotkey ??= new(this, ShowAndActivate, _viewModel.ReportBackendError);
+        UpdateActivationWindow();
+        if (_activationWindow.IsVisible)
+        {
+            _activationWindow.Place(this);
+        }
     }
 
     private void OnTick(object? sender, EventArgs e)
@@ -80,6 +95,10 @@ public partial class MainWindow : Window
 
     private void OnViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(MonitorViewModel.ShowHoverButton) or nameof(MonitorViewModel.AlwaysOnTop))
+        {
+            UpdateActivationWindow();
+        }
         if (e.PropertyName == nameof(MonitorViewModel.IsDarkTheme))
         {
             Theme.Apply(Application.Current.Resources, _viewModel.IsDarkTheme);
@@ -98,18 +117,51 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnWindowInteractionChanged(object? sender, EventArgs e) => UpdateWindowInteraction();
+    private void OnWindowInteractionChanged(object? sender, EventArgs e)
+    {
+        UpdateActivationWindow();
+        _hoverExitTimer.Stop();
+        if (e is MouseEventArgs && !IsMouseOver && !_activationWindow.IsMouseOver && _viewModel.IsInteractive)
+        {
+            // Allow travel from a detached button to the monitor without crossing a passive gap.
+            _hoverExitTimer.Start();
+            return;
+        }
+        UpdateWindowInteraction();
+    }
 
     private void UpdateWindowInteraction()
     {
         bool pointerOverWindow = IsVisible && WindowState != WindowState.Minimized && _mousePassthrough.IsPointerOver(this);
-        _viewModel.UpdateWindowInteraction(IsVisible && IsActive, pointerOverWindow,
-            pointerOverWindow && _mousePassthrough.IsPointerOver(StatusBar));
+        bool pointerOverButton = _activationWindow.IsVisible && _mousePassthrough.IsPointerOver(_activationWindow.ActivationButton);
+        _viewModel.UpdateWindowInteraction(IsVisible && IsActive, pointerOverWindow || pointerOverButton,
+            pointerOverButton && !_activationWindow.IsDragging &&
+            Mouse.LeftButton == MouseButtonState.Released && Mouse.RightButton == MouseButtonState.Released &&
+            Mouse.MiddleButton == MouseButtonState.Released);
         _mousePassthrough.Update(_viewModel.IsInteractive);
     }
 
-    private void OnStatusBarMouseEnter(object sender, MouseEventArgs e) =>
-        _viewModel.UpdateWindowInteraction(IsActive, true, true);
+    private void UpdateActivationWindow()
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+        if (IsVisible && WindowState != WindowState.Minimized && _viewModel.AlwaysOnTop && _viewModel.ShowHoverButton)
+        {
+            if (!_activationWindow.IsVisible)
+            {
+                _activationWindow.Owner = this;
+                _activationWindow.Show();
+                _activationWindow.Place(this);
+                Dispatcher.BeginInvoke(new Action(() => _mousePassthrough.Update(_viewModel.IsInteractive)));
+            }
+        }
+        else
+        {
+            _activationWindow.Hide();
+        }
+    }
 
     private async void OnTopmostClick(object sender, RoutedEventArgs e)
     {
@@ -149,7 +201,10 @@ public partial class MainWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _timer.Stop();
+        _hoverExitTimer.Stop();
         _mousePassthrough.Dispose();
+        _activationHotkey?.Dispose();
+        _activationWindow.Close();
         _stageClickTimer.Stop();
         _lifetime.Cancel();
         _clock.Stop();
@@ -195,6 +250,7 @@ public partial class MainWindow : Window
         _timer.Stop();
         _lifetime.Cancel();
         await _refreshTask;
+        await _activationWindow.PendingSave;
         try
         {
             await _topmostSaveTask;

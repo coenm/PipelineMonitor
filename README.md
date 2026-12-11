@@ -119,9 +119,20 @@ In de passieve topmost-overlay verdwijnen de vensterachtergrond en bediening;
 de belangrijkste informatie en de groene geselecteerde run blijven zichtbaar.
 Klikken en tekstselectie gaan door naar het onderliggende venster.
 
-Beweeg over **Hover to interact** onderaan om de monitor te onthullen. Hij blijft
-volledig zichtbaar zolang de muis binnen het venster blijft, zonder alleen door
-hover focus over te nemen. Je kunt dan bijvoorbeeld een run dubbelklikken.
+Beweeg over het zwevende **Pipeline Monitor-icoon** om de monitor te onthullen.
+Sleep het knopje naar een eigen plek op het scherm; de positie wordt opgeslagen.
+De monitor blijft volledig zichtbaar zolang de muis boven het knopje of het
+monitorvenster blijft, zonder door hover focus over te nemen. Je hebt twee
+seconden om van het losse knopje naar de monitor te bewegen.
+
+Met **Show floating Hover to interact button** in Preferences kun je het knopje
+weglaten. Klik op het systeemtrayicoon, kies **Show monitor** in het traymenu of
+gebruik de globale sneltoets **Ctrl+Alt+P** om de monitor te tonen en te activeren,
+ook wanneer hij verborgen of geminimaliseerd is. Als een andere app de sneltoets
+al gebruikt, verschijnt een fout in de monitorstatus; de systeemtray blijft werken.
+Het knopje verschijnt alleen bij **Always on top**, zolang de monitor zichtbaar is.
+In `monitor.json` zijn dit de voorkeuren `ShowHoverButton`, `HoverButtonLeft` en
+`HoverButtonTop`; bestaande configuraties tonen het knopje standaard.
 
 Het minimumformaat is **360 x 240**. Onder **600 pixels breed** verdwijnen
 stagebolletjes en worden geopende details tijdelijk verborgen; statuslabels en
@@ -170,7 +181,7 @@ Azure DevOps ondersteund. Simple Injector verzorgt de dependency injection.
 - Alleen **Azure DevOps Services** en **YAML-pipelines**; geen on-premises Server of Classic-pipelines.
 - Monitoring gebruikt polling, geen realtime push.
 - Approvaldetectie hangt af van de beschikbare timelinerecords; goedkeuren gebeurt in Azure DevOps.
-- Volledige logdownload, MCP, globale sneltoets, vensterpositieherstel en een installer zijn nog vervolgwerk.
+- Volledige logdownload, MCP, positieherstel van het hoofdvenster en een installer zijn nog vervolgwerk.
 
 Meer achtergrond over gedrag, technische keuzes en vervolgwerk staat in het
 [bouwplan](PLAN.md).

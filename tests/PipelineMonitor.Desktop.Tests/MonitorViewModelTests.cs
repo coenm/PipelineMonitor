@@ -155,6 +155,48 @@ public sealed class MonitorViewModelTests
     }
 
     [Fact]
+    public void HiddenHoverButton_ShouldNotReveal_ButFocusStillEnablesInteraction()
+    {
+        var model = new MonitorViewModel(new RecordingWindowsNotifications())
+        {
+            AlwaysOnTop = true, ShowHoverButton = false, OpacityPercent = 35,
+        };
+        model.UpdateWindowInteraction(false, true, true);
+        Assert.True(model.IsPassiveOverlay);
+        model.UpdateWindowInteraction(true, false);
+        Assert.True(model.IsInteractive);
+        Assert.Equal(1, model.TargetOpacity);
+    }
+
+    [Fact]
+    public async Task HoverButton_ShouldRestoreSettings_AndSavePositionWithoutOtherUnsavedChanges()
+    {
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(new FakePipelineProvider(), store, new TestClock());
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine);
+        await model.InitializeAsync(TestContext.Current.CancellationToken);
+        model.OpacityPercent = 35;
+        await model.SaveHoverButtonPositionAsync(-150, 250, TestContext.Current.CancellationToken);
+        Assert.Equal(100, store.State.Preferences.OpacityPercent);
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            model.SaveHoverButtonPositionAsync(double.NaN, 10, TestContext.Current.CancellationToken));
+        Assert.Equal(-150, store.State.Preferences.HoverButtonLeft);
+        model.ShowHoverButton = false;
+        await model.SavePreferencesAsync(TestContext.Current.CancellationToken);
+        using var restarted = new MonitorEngine(new FakePipelineProvider(), store, new TestClock());
+        var restored = new MonitorViewModel(new RecordingWindowsNotifications(), restarted);
+        await restored.InitializeAsync(TestContext.Current.CancellationToken);
+        Assert.False(restored.ShowHoverButton);
+        Assert.Equal(-150, restored.HoverButtonLeft);
+        Assert.Equal(250, restored.HoverButtonTop);
+        store.SaveFailure = new System.IO.IOException("Disk unavailable");
+        await Assert.ThrowsAsync<System.IO.IOException>(() =>
+            restored.SaveHoverButtonPositionAsync(50, 60, TestContext.Current.CancellationToken));
+        Assert.Equal(-150, restored.HoverButtonLeft);
+        Assert.Equal(-150, store.State.Preferences.HoverButtonLeft);
+    }
+
+    [Fact]
     public void CompactViewport_ShouldPreserveDetailsSelectionAndFiltersWhileChangingPresentation()
     {
         var model = new MonitorViewModel(new RecordingWindowsNotifications());

@@ -8,7 +8,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
 
-internal sealed class WindowMousePassthrough(Window window, FrameworkElement activationArea, Action reveal, Action<string> reportError) : IDisposable
+internal sealed class WindowMousePassthrough(Window window, FrameworkElement activationArea, Func<bool> canReveal, Action reveal, Action<string> reportError) : IDisposable
 {
     private const int ExtendedStyle = -20;
     private const int Transparent = 0x20;
@@ -74,7 +74,11 @@ internal sealed class WindowMousePassthrough(Window window, FrameworkElement act
 
     private void OnTick(object? sender, EventArgs e)
     {
-        // A transparent layered window receives no mouse events, so detect the entry strip in screen coordinates.
+        // A transparent layered window receives no mouse events, so poll the floating activation button.
+        if (!canReveal() || !activationArea.IsVisible)
+        {
+            return;
+        }
         if (!TryGetCursor(out NativePoint cursor))
         {
             return;

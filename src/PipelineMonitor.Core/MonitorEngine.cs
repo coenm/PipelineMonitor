@@ -130,6 +130,16 @@ public sealed class MonitorEngine(
     public Task SetAlwaysOnTopAsync(bool alwaysOnTop, CancellationToken cancellationToken) =>
         ChangeAsync(state => state with { Preferences = state.Preferences with { AlwaysOnTop = alwaysOnTop } }, cancellationToken);
 
+    public Task SaveHoverButtonPositionAsync(double left, double top, CancellationToken cancellationToken)
+    {
+        var preferences = State.Preferences with { HoverButtonLeft = left, HoverButtonTop = top };
+        preferences.Validate();
+        return ChangeAsync(state => state with
+        {
+            Preferences = state.Preferences with { HoverButtonLeft = left, HoverButtonTop = top },
+        }, cancellationToken);
+    }
+
     public async Task SavePreferencesAsync(MonitorPreferences preferences, CancellationToken cancellationToken)
     {
         preferences.Validate();

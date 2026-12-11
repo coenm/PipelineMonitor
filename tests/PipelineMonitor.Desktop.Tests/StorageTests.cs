@@ -75,7 +75,8 @@ public sealed class StorageTests
             Assert.Empty((await store.LoadAsync(cancellation)).Watches);
             var state = new MonitorState
             {
-                Preferences = new() { ShowInTaskbar = false, ActivePollSeconds = 17 },
+                Preferences = new() { ShowInTaskbar = false, ActivePollSeconds = 17,
+                    ShowHoverButton = false, HoverButtonLeft = -150, HoverButtonTop = 250 },
                 Watches = [new(FakePipelineProvider.Pipeline) { Enabled = false, Checkpoint = new TestClock().Now, Runs = [FakePipelineProvider.Run()] }],
                 NotifiedEvents = ["test-event"],
             };
@@ -91,6 +92,9 @@ public sealed class StorageTests
             MonitorState loaded = await store.LoadAsync(cancellation);
             Assert.False(loaded.Preferences.ShowInTaskbar);
             Assert.Equal(17, loaded.Preferences.ActivePollSeconds);
+            Assert.False(loaded.Preferences.ShowHoverButton);
+            Assert.Equal(-150, loaded.Preferences.HoverButtonLeft);
+            Assert.Equal(250, loaded.Preferences.HoverButtonTop);
             Assert.Equal(state.Watches[0].Checkpoint, loaded.Watches[0].Checkpoint);
             Assert.Equal("test-event", Assert.Single(loaded.NotifiedEvents));
             Assert.Single(loaded.Watches[0].Runs);
