@@ -11,6 +11,114 @@ using Xunit;
 public sealed class MonitorViewModelTests
 {
     [Fact]
+    public async Task DismissRun_ShouldHideOnlyTheSelectedTerminalRun_AndFillTheSetLimit()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider
+        {
+            Runs = [
+                FakePipelineProvider.Run(102, PipelineStatus.Succeeded) with { FinishedAt = clock.Now },
+                FakePipelineProvider.Run(101, PipelineStatus.Cancelled) with { FinishedAt = clock.Now },
+                FakePipelineProvider.Run(100),
+            ],
+        };
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(provider, store, clock);
+        await engine.InitializeAsync(cancellation);
+        var watch = new Watch(FakePipelineProvider.Pipeline) { VisibleRunLimit = 2 };
+        await engine.AddAsync(watch, cancellation);
+        await engine.AddAsync(new(watch.Pipeline, 102), cancellation);
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await model.InitializeAsync(cancellation);
+        PipelineViewModel succeeded = model.VisiblePipelines.Single(row => row.RunId == 102);
+        Assert.True(succeeded.CanDismiss);
+        Assert.True(succeeded.IsPinned);
+        Assert.True(model.VisiblePipelines.Single(row => row.RunId == 101).CanDismiss);
+
+        await model.DismissRunAsync(succeeded, cancellation);
+        Assert.Equal(new[] { 101, 100 }, model.VisiblePipelines.Select(row => row.RunId));
+        Assert.Equal(watch.Key, Assert.Single(store.State.Watches).Key);
+        PipelineViewModel running = model.VisiblePipelines.Single(row => row.RunId == 100);
+        Assert.True(running.HasRun);
+        Assert.False(running.CanDismiss);
+        await Assert.ThrowsAsync<ArgumentException>(() => model.DismissRunAsync(running, cancellation));
+
+        using var restarted = new MonitorEngine(provider, store, clock);
+        var restored = new MonitorViewModel(new RecordingWindowsNotifications(), restarted, provider);
+        await restored.InitializeAsync(cancellation);
+        Assert.Equal(new[] { 101, 100 }, restored.VisiblePipelines.Select(row => row.RunId));
+        await restored.DismissRunAsync(restored.VisiblePipelines.Single(row => row.RunId == 101), cancellation);
+        Assert.Equal(100, Assert.Single(restored.VisiblePipelines).RunId);
+    }
+
+    [Theory]
+    [InlineData(PipelineStatus.Failed)]
+    [InlineData(PipelineStatus.SucceededWithIssues)]
+    public async Task DismissRun_ShouldStopPollingEvenIfTheRunIsRetried(PipelineStatus status)
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider
+        {
+            Runs = [FakePipelineProvider.Run(status: status) with { FinishedAt = clock.Now }],
+        };
+        using var engine = new MonitorEngine(provider, new MemoryStateStore(), clock);
+        await engine.InitializeAsync(cancellation);
+        await engine.AddAsync(new(FakePipelineProvider.Pipeline), cancellation);
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await model.InitializeAsync(cancellation);
+        PipelineViewModel completed = Assert.Single(model.VisiblePipelines);
+        Assert.True(completed.CanDismiss);
+        await model.DismissRunAsync(completed, cancellation);
+
+        provider.Runs = [FakePipelineProvider.Run(), FakePipelineProvider.Run(101)];
+        int detailCalls = provider.DetailCalls;
+        clock.Advance();
+        await model.RefreshAsync(cancellation);
+
+        Assert.Equal(101, Assert.Single(model.VisiblePipelines).RunId);
+        Assert.Equal(detailCalls + 1, provider.DetailCalls);
+    }
+
+    [Fact]
+    public async Task RunLimit_ShouldShowNewestEligibleRuns_WithoutHidingAnIndependentPin()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider
+        {
+            Runs = [
+                FakePipelineProvider.Run(104, PipelineStatus.Succeeded) with { QueuedAt = clock.Now.AddMinutes(-5), FinishedAt = clock.Now },
+                FakePipelineProvider.Run(103) with { QueuedAt = clock.Now.AddMinutes(-10) },
+                FakePipelineProvider.Run(102) with { QueuedAt = clock.Now.AddMinutes(-10) },
+                FakePipelineProvider.Run(101) with { QueuedAt = clock.Now.AddMinutes(-20) },
+                FakePipelineProvider.Run(100) with { QueuedAt = clock.Now.AddMinutes(-30) },
+            ],
+        };
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(provider, store, clock);
+        await engine.InitializeAsync(cancellation);
+        var watch = new Watch(FakePipelineProvider.Pipeline) { Cleanup = new(PipelineStatus.Succeeded, NewerRunScope.None) };
+        await engine.AddAsync(watch, cancellation);
+        await engine.AddAsync(new(FakePipelineProvider.Pipeline, 100), cancellation);
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await model.InitializeAsync(cancellation);
+        int listCalls = provider.ListCalls;
+
+        await model.SetVisibleRunLimitAsync(watch.Key, 2, cancellation);
+        Assert.Equal(new[] { 103, 102, 100 }, model.VisiblePipelines.Select(row => row.RunId));
+        Assert.Equal("Latest 2", model.VisiblePipelines[0].Group.RunLimitLabel);
+        Assert.Equal(2, store.State.Watches.Single(item => item.Key == watch.Key).VisibleRunLimit);
+        Assert.Equal(listCalls, provider.ListCalls);
+        await Assert.ThrowsAsync<ArgumentException>(() => model.SetVisibleRunLimitAsync(watch.Key, 0, cancellation));
+
+        await model.SetVisibleRunLimitAsync(watch.Key, null, cancellation);
+        Assert.Equal(new[] { 103, 102, 101, 100 }, model.VisiblePipelines.Select(row => row.RunId));
+        Assert.Equal(listCalls, provider.ListCalls);
+    }
+
+    [Fact]
     public async Task AddSelection_ShouldShowProgressUntilSlowFirstSyncUpdatesTheOverview()
     {
         var cancellation = TestContext.Current.CancellationToken;

@@ -35,6 +35,7 @@ public sealed class MonitorEngine(
     public async Task AddAsync(Watch watch, CancellationToken cancellationToken)
     {
         watch.Cleanup.Validate();
+        watch.ValidateVisibleRunLimit();
         await ChangeAsync(state =>
         {
             if (state.Watches.Any(existing => existing.Key == watch.Key))
@@ -48,6 +49,16 @@ public sealed class MonitorEngine(
             return state with { Watches = [.. state.Watches, watch] };
         }, cancellationToken);
     }
+
+    public Task SetVisibleRunLimitAsync(string key, int? limit, CancellationToken cancellationToken) =>
+        ChangeAsync(state =>
+        {
+            Watch watch = state.Watches.FirstOrDefault(item => item.Key == key && item.RunId is null)
+                ?? throw new ArgumentException("This pipeline is no longer followed as a set.");
+            Watch replacement = watch with { VisibleRunLimit = limit };
+            replacement.ValidateVisibleRunLimit();
+            return state with { Watches = state.Watches.Select(item => item.Key == key ? replacement : item).ToArray() };
+        }, cancellationToken);
 
     public Task FollowNewerRunAsync(string key, int runId, bool replace, CancellationToken cancellationToken) =>
         ChangeAsync(state =>
@@ -81,6 +92,27 @@ public sealed class MonitorEngine(
             }
             return state with { Watches = state.Watches.Where(watch => watch.Key != key).ToList() };
         }, cancellationToken, () => ClearHealth(key));
+    }
+
+    public Task DismissRunAsync(string watchKey, int runId, CancellationToken cancellationToken)
+    {
+        string? pinKey = null;
+        return ChangeAsync(state =>
+        {
+            RunSnapshot? run = state.Watches.FirstOrDefault(watch => watch.Key == watchKey)?.Runs.FirstOrDefault(run => run.Id == runId);
+            if (run is null || run.Status is not (PipelineStatus.Succeeded or PipelineStatus.SucceededWithIssues or PipelineStatus.Cancelled or PipelineStatus.Failed))
+            {
+                throw new ArgumentException("Only a monitored run that succeeded (with or without warnings), failed, or was cancelled can be removed.");
+            }
+            pinKey = run.Key;
+            return state with
+            {
+                Watches = state.Watches.Where(watch => watch.Key != run.Key)
+                    .Select(watch => watch.RunId is null && watch.Pipeline.Key == run.Pipeline.Key
+                        ? watch with { DismissedRuns = new Dictionary<int, DateTimeOffset>(watch.DismissedRuns) { [run.Id] = run.QueuedAt } }
+                        : watch).ToArray(),
+            };
+        }, cancellationToken, () => { if (pinKey is not null) ClearHealth(pinKey); });
     }
 
     public async Task RemovePipelineAsync(string pipelineKey, CancellationToken cancellationToken)
@@ -222,9 +254,15 @@ public sealed class MonitorEngine(
                 Watch watch = watches[index];
                 RunSnapshot[] retainedRuns = watch.Runs.Where(run => run.QueuedAt >= cutoff).ToArray();
                 RunSnapshot[] retainedNewer = watch.NewerRuns.Where(run => run.QueuedAt >= cutoff).ToArray();
-                if ((watch.RunId is null && retainedRuns.Length != watch.Runs.Count) || retainedNewer.Length != watch.NewerRuns.Count)
+                bool pruneDismissed = watch.DismissedRuns.Values.Any(queuedAt => queuedAt < cutoff);
+                if ((watch.RunId is null && retainedRuns.Length != watch.Runs.Count) || retainedNewer.Length != watch.NewerRuns.Count || pruneDismissed)
                 {
-                    watch = watches[index] = watch with { Runs = watch.RunId is null ? retainedRuns : watch.Runs, NewerRuns = retainedNewer };
+                    watch = watches[index] = watch with
+                    {
+                        Runs = watch.RunId is null ? retainedRuns : watch.Runs,
+                        NewerRuns = retainedNewer,
+                        DismissedRuns = pruneDismissed ? watch.DismissedRuns.Where(entry => entry.Value >= cutoff).ToDictionary() : watch.DismissedRuns,
+                    };
                     changed = true;
                 }
                 if (!watch.Enabled || (watch.RunId is not null && watch.Runs.Count > 0 && retainedRuns.Length == 0))
@@ -274,7 +312,7 @@ public sealed class MonitorEngine(
                                 ? checkpoint.AddMinutes(-5) : cutoff, cancellationToken);
                         foreach (RunSnapshot summary in summaries)
                         {
-                            if (summary.QueuedAt < cutoff)
+                            if (summary.QueuedAt < cutoff || watch.DismissedRuns.ContainsKey(summary.Id))
                             {
                                 continue;
                             }
@@ -292,7 +330,8 @@ public sealed class MonitorEngine(
                                 : await GetDetailsAsync(watch.Pipeline, summary.Id, details, cancellationToken));
                         }
                         var fetchedIds = snapshots.Select(run => run.Id).ToHashSet();
-                        foreach (RunSnapshot active in watch.Runs.Where(run => run.IsActive && !fetchedIds.Contains(run.Id)))
+                        foreach (RunSnapshot active in watch.Runs.Where(run => run.IsActive &&
+                            !watch.DismissedRuns.ContainsKey(run.Id) && !fetchedIds.Contains(run.Id)))
                         {
                             snapshots.Add(await GetDetailsAsync(watch.Pipeline, active.Id, details, cancellationToken));
                         }
@@ -324,7 +363,7 @@ public sealed class MonitorEngine(
                         MissingBranches = missingBranches,
                         LatestStartedOnOtherBranch = latestOther?.QueuedAt >= cutoff ? latestOther : null,
                     };
-                    int interval = retained.Any(run => run.QueuedAt >= cutoff && run.IsActive)
+                    int interval = retained.Any(run => run.QueuedAt >= cutoff && run.IsActive && !watch.DismissedRuns.ContainsKey(run.Id))
                         ? State.Preferences.ActivePollSeconds : State.Preferences.IdlePollSeconds;
                     _health[watch.Key] = new(watch.Key, now, auxiliaryError, clock.GetUtcNow().AddSeconds(interval));
                     _failures.Remove(watch.Key);

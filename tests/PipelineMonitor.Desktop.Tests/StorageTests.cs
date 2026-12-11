@@ -78,7 +78,8 @@ public sealed class StorageTests
                 Preferences = new() { ShowInTaskbar = false, ActivePollSeconds = 17,
                     ShowHoverButton = false, HoverButtonLeft = -150, HoverButtonTop = 250 },
                 Watches = [new(FakePipelineProvider.Pipeline) { Enabled = false, Checkpoint = new TestClock().Now,
-                    Cleanup = new(PipelineStatus.WaitingForApproval, NewerRunScope.SamePipeline, false) }],
+                    Cleanup = new(PipelineStatus.WaitingForApproval, NewerRunScope.SamePipeline, false), VisibleRunLimit = 12,
+                    DismissedRuns = new System.Collections.Generic.Dictionary<int, DateTimeOffset> { [101] = new TestClock().Now } }],
                 NotifiedEvents = ["test-event"],
             };
             var stage = new StageSnapshot("deploy", "Deploy", 2, PipelineStatus.Running, null, null, null, "", [])
@@ -98,6 +99,8 @@ public sealed class StorageTests
             Assert.Equal(250, loaded.Preferences.HoverButtonTop);
             Assert.Equal(state.Watches[0].Checkpoint, loaded.Watches[0].Checkpoint);
             Assert.Equal(state.Watches[0].Cleanup, loaded.Watches[0].Cleanup);
+            Assert.Equal(state.Watches[0].VisibleRunLimit, loaded.Watches[0].VisibleRunLimit);
+            Assert.Equal(state.Watches[0].DismissedRuns[101], loaded.Watches[0].DismissedRuns[101]);
             Assert.Equal("test-event", Assert.Single(loaded.NotifiedEvents));
             Assert.Single(loaded.Watches[0].Runs);
             StageSnapshot loadedStage = Assert.Single(loaded.Watches[0].Runs[0].Stages);

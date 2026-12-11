@@ -253,6 +253,13 @@ public sealed class MonitorViewModel : ObservableObject
         }
     }
 
+    public async Task DismissRunAsync(PipelineViewModel run, CancellationToken cancellationToken)
+    {
+        MonitorEngine engine = Engine ?? throw new InvalidOperationException("Removing a run requires live mode.");
+        await Task.Run(() => engine.DismissRunAsync(run.WatchKey, run.RunId, cancellationToken), cancellationToken);
+        await ReloadSelectionsAsync(cancellationToken);
+    }
+
     public IReadOnlyList<ManagedPipeline> GetManagementEntries() => Engine is null
         ? Pipelines.Select(pipeline => new ManagedPipeline(pipeline.PipelineKey, pipeline.Name, pipeline.Project,
             pipeline.TrackingLabel, "", true, false)).ToArray()
@@ -268,11 +275,20 @@ public sealed class MonitorViewModel : ObservableObject
         await ReloadSelectionsAsync(cancellationToken);
     }
 
+    public async Task SetVisibleRunLimitAsync(string watchKey, int? limit, CancellationToken cancellationToken)
+    {
+        MonitorEngine engine = Engine ?? throw new InvalidOperationException("Changing a run limit requires live mode.");
+        await Task.Run(() => engine.SetVisibleRunLimitAsync(watchKey, limit, cancellationToken), cancellationToken);
+        await ReloadSelectionsAsync(cancellationToken);
+    }
+
     private void ApplyUpdate(MonitorUpdate update)
     {
         string? selection = SelectedPipeline?.Key;
         string? stageKey = SelectedStage?.Key;
         bool details = DetailsOpen;
+        var arrivals = Pipelines.Where(row => row.ArrivalAnimationStartedAt.HasValue)
+            .ToDictionary(row => row.Key, row => row.ArrivalAnimationStartedAt);
         var expanded = Pipelines.GroupBy(row => row.PipelineKey).ToDictionary(group => group.Key, group => group.First().Group.IsExpanded);
         var groups = update.State.Watches.GroupBy(watch => watch.Pipeline.Key).ToDictionary(group => group.Key, group =>
         {
@@ -282,6 +298,8 @@ public sealed class MonitorViewModel : ObservableObject
             {
                 IsExpanded = expanded.GetValueOrDefault(group.Key, true),
                 PipelineWatchKey = pipelineWatch?.Key,
+                CanLimitRuns = pipelineWatch is not null,
+                VisibleRunLimit = pipelineWatch?.VisibleRunLimit,
                 ScopeLabel = pipelineWatch is null ? "Pinned runs"
                     : $"Following pipeline{(pipelineWatch.Branch.Length == 0 ? "" : $" / {pipelineWatch.Branch}")}{(pipelineWatch.Enabled ? "" : " (paused)")}",
             };
@@ -321,6 +339,7 @@ public sealed class MonitorViewModel : ObservableObject
             .ThenByDescending(row => row.QueuedAt).ThenByDescending(row => row.RunId).ToList();
         foreach (PipelineViewModel row in Pipelines)
         {
+            row.ArrivalAnimationStartedAt = arrivals.GetValueOrDefault(row.Key);
             row.Group = groups[row.PipelineKey];
             if (pins.TryGetValue(row.Key, out Watch? pin))
             {

@@ -28,7 +28,10 @@ public sealed class PipelineViewModel(
     public PipelineGroupViewModel Group { get; set; } = new(id.ToString(), name, project) { PipelineWatchKey = id.ToString(), ScopeLabel = "Following pipeline" };
     public DateTimeOffset QueuedAt { get; init; }
     public int RunId { get; init; }
+    public bool HasRun => RunId > 0;
+    public bool CanDismiss => HasRun && State is RunState.Succeeded or RunState.SucceededWithIssues or RunState.Cancelled or RunState.Failed;
     public bool AnimateArrival { get; set; }
+    internal long? ArrivalAnimationStartedAt { get; set; }
     public IReadOnlyList<RunSnapshot> NewerRuns { get; set; } = [];
     public bool HasNewerRuns => NewerRuns.Count > 0;
     public string NewerRunsLabel => $"{NewerRuns.Count} new";

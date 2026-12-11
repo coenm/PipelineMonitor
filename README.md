@@ -103,6 +103,14 @@ zichtbaar zijn; controleer ook de notificatie-instellingen en Niet storen.
 
 ### Nieuwe runs en opruimregels
 
+- Bij nieuw ontdekte runs pulseren de achtergrond en rand 10 seconden in de accentkleur.
+  Als Windows-animaties uitstaan, verschijnt de run zonder animatie.
+
+- Klik bij een gevolgde pipeline op **All runs** (of **Latest N**) in de
+  groepskop om alleen de N nieuwste runs te tonen die door de opruimregels
+  komen. Laat het veld leeg voor geen maximum. Los vastgezette runs kunnen
+  ook buiten die selectie zichtbaar blijven.
+
 - In **Manage → Run cleanup** stel je per gevolgde pipeline een runstatus in
   en/of eis je dat een nieuwere run is gestart op dezelfde branch of op een
   willekeurige branch van die pipeline. Als je beide instelt, moeten beide
@@ -125,6 +133,7 @@ zichtbaar zijn; controleer ook de notificatie-instellingen en Niet storen.
 | Klik op een pipelinekop | Klap de groep in of uit. |
 | Klik op een stagebolletje | Open het stagedetailpaneel. |
 | Dubbelklik op een run | Open die run in je standaardbrowser. |
+| Prullenbak tussen de status en de stagebolletjes | Verwijder een geslaagde (ook met waarschuwingen), mislukte of geannuleerde run uit de monitor. Bij actieve runs is het icoon uitgeschakeld. De pipeline blijft gevolgd en in Azure DevOps wordt niets verwijderd. |
 | Dubbelklik op een stagebolletje | Open de logsweergave van die stage in Azure DevOps. |
 | **Manage** in de statusbalk | Voeg toe, pauzeer, wijzig branchfilters of verwijder een selectie. |
 | Sluitknop | Verberg het venster naar de systeemtray; monitoring loopt door. |

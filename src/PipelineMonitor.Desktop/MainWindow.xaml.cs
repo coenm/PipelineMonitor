@@ -302,19 +302,72 @@ public partial class MainWindow : Window
 
     private void OnOpenRun(object sender, RoutedEventArgs e) => OpenRun(_viewModel.SelectedPipeline);
 
+    private async void OnRunLimit(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: PipelineGroupViewModel { PipelineWatchKey: string key } group })
+        {
+            return;
+        }
+        var dialog = new RunLimitWindow(group) { Owner = this };
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+        try
+        {
+            await _viewModel.SetVisibleRunLimitAsync(key, dialog.Limit, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (UiOperation.IsExpectedError(exception))
+        {
+            _viewModel.ReportBackendError($"Could not save the run limit: {exception.Message}");
+        }
+    }
+
     private void OnRunRowLoaded(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: PipelineViewModel { AnimateArrival: true } row } element)
+        if (sender is not FrameworkElement { DataContext: PipelineViewModel row } element)
         {
-            row.AnimateArrival = false;
-            if (SystemParameters.ClientAreaAnimation)
-            {
-                element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(450))
-                {
-                    FillBehavior = FillBehavior.Stop,
-                });
-            }
+            return;
         }
+        bool animate = row.AnimateArrival;
+        row.AnimateArrival = false;
+        if (!SystemParameters.ClientAreaAnimation)
+        {
+            return;
+        }
+        if (animate)
+        {
+            row.ArrivalAnimationStartedAt ??= Stopwatch.GetTimestamp();
+        }
+        if (row.ArrivalAnimationStartedAt is not long startedAt)
+        {
+            return;
+        }
+        TimeSpan elapsed = Stopwatch.GetElapsedTime(startedAt);
+        TimeSpan duration = TimeSpan.FromSeconds(10);
+        if (elapsed >= duration)
+        {
+            row.ArrivalAnimationStartedAt = null;
+            return;
+        }
+        var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+        var animation = new DoubleAnimationUsingKeyFrames
+        {
+            FillBehavior = FillBehavior.Stop,
+            KeyFrames =
+            {
+                new EasingDoubleKeyFrame(0.95, TimeSpan.FromMilliseconds(130), new CubicEase { EasingMode = EasingMode.EaseOut }),
+                new EasingDoubleKeyFrame(0.28, TimeSpan.FromSeconds(1.65), ease),
+                new EasingDoubleKeyFrame(0.78, TimeSpan.FromSeconds(3.05), ease),
+                new EasingDoubleKeyFrame(0.23, TimeSpan.FromSeconds(4.75), ease),
+                new EasingDoubleKeyFrame(0.59, TimeSpan.FromSeconds(6.2), ease),
+                new EasingDoubleKeyFrame(0, duration, ease),
+            },
+        };
+        var clock = (AnimationClock)animation.CreateClock(true);
+        element.ApplyAnimationClock(OpacityProperty, clock);
+        clock.Controller!.SeekAlignedToLastTick(elapsed, TimeSeekOrigin.BeginTime);
     }
 
     private void OnNewerRuns(object sender, RoutedEventArgs e)
@@ -413,6 +466,28 @@ public partial class MainWindow : Window
         catch (Exception exception) when (UiOperation.IsExpectedError(exception))
         {
             _viewModel.ReportBackendError(exception.Message);
+        }
+    }
+
+    private async void OnDismissRun(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: PipelineViewModel { CanDismiss: true } run } button)
+        {
+            return;
+        }
+        button.SetCurrentValue(IsEnabledProperty, false);
+        try
+        {
+            await _viewModel.DismissRunAsync(run, _lifetime.Token);
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception exception) when (UiOperation.IsExpectedError(exception))
+        {
+            _viewModel.ReportBackendError($"Could not remove the run: {exception.Message}");
+        }
+        finally
+        {
+            button.GetBindingExpression(IsEnabledProperty)?.UpdateTarget();
         }
     }
 

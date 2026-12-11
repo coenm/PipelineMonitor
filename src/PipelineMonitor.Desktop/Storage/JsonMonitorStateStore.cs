@@ -32,7 +32,7 @@ public sealed class JsonMonitorStateStore(PrivateFileStore files) : IMonitorStat
             foreach (Watch watch in state.Watches)
             {
                 if (watch is null || watch.Pipeline is null || watch.Runs is null || watch.Branch is null ||
-                    watch.Cleanup is null || watch.NewerRuns is null || watch.MissingBranches is null ||
+                    watch.Cleanup is null || watch.NewerRuns is null || watch.MissingBranches is null || watch.DismissedRuns is null ||
                     watch.Pipeline.DefinitionId <= 0 || watch.RunId is <= 0 ||
                     watch.Runs.Concat(watch.NewerRuns).Any(run => run is null || run.Pipeline is null || run.Stages is null || run.Id <= 0) ||
                     watch.MissingBranches.Any(branch => branch is null || string.IsNullOrEmpty(branch.Name)))
@@ -40,6 +40,7 @@ public sealed class JsonMonitorStateStore(PrivateFileStore files) : IMonitorStat
                     throw new InvalidDataException("The stored pipeline selection is invalid. It has not been overwritten.");
                 }
                 watch.Cleanup.Validate();
+                watch.ValidateVisibleRunLimit();
                 AzureDevOpsLink.NormalizeOrganization(watch.Pipeline.Organization);
                 AzureDevOpsLink.ValidateProject(watch.Pipeline.Project);
             }

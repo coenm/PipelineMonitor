@@ -60,12 +60,22 @@ public sealed record Watch(PipelineReference Pipeline, int? RunId = null, string
     public DateTimeOffset? Checkpoint { get; init; }
     public IReadOnlyList<RunSnapshot> Runs { get; init; } = [];
     public RunCleanup Cleanup { get; init; } = new();
+    public int? VisibleRunLimit { get; init; }
+    public IReadOnlyDictionary<int, DateTimeOffset> DismissedRuns { get; init; } = new Dictionary<int, DateTimeOffset>();
     public IReadOnlyList<RunSnapshot> NewerRuns { get; init; } = [];
     public DateTimeOffset? NewerRunsCheckedAt { get; init; }
     public IReadOnlyList<MissingBranch> MissingBranches { get; init; } = [];
     public RunSnapshot? LatestStartedOnOtherBranch { get; init; }
     [JsonIgnore]
     public string Key => $"{Pipeline.Key}/{RunId?.ToString() ?? "pipeline"}";
+
+    public void ValidateVisibleRunLimit()
+    {
+        if (VisibleRunLimit is not null && (RunId is not null || VisibleRunLimit <= 0))
+        {
+            throw new ArgumentException("A pipeline run limit must be a positive whole number and can only be set for a pipeline.");
+        }
+    }
 }
 
 public sealed record MissingBranch(Guid RepositoryId, string Name);

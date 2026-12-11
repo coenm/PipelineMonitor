@@ -27,8 +27,12 @@ public static class RunVisibility
         }
         var latestStartedByBranch = existing.Where(run => run.StartedAt is not null).GroupBy(run => run.Branch)
             .ToDictionary(group => group.Key, group => group.MaxBy(run => (run.QueuedAt, run.Id))!);
-        return existing.Where(run =>
+        IEnumerable<RunSnapshot> visible = existing.Where(run =>
         {
+            if (watch.DismissedRuns.ContainsKey(run.Id))
+            {
+                return false;
+            }
             RunCleanup rule = watch.Cleanup;
             bool hasCriteria = rule.Status is not null || rule.NewerRun != NewerRunScope.None;
             if (!hasCriteria || (rule.Status is PipelineStatus status && run.Status != status))
@@ -38,6 +42,9 @@ public static class RunVisibility
             RunSnapshot? newer = rule.NewerRun == NewerRunScope.SameBranch
                 ? latestStartedByBranch.GetValueOrDefault(run.Branch) : latestStarted;
             return rule.NewerRun != NewerRunScope.None && (newer is null || !IsNewer(newer, run));
-        }).ToArray();
+        });
+        return watch.VisibleRunLimit is int limit
+            ? visible.OrderByDescending(run => run.QueuedAt).ThenByDescending(run => run.Id).Take(limit).ToArray()
+            : visible.ToArray();
     }
 }
