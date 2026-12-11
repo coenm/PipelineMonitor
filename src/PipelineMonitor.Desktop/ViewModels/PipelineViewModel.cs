@@ -28,6 +28,10 @@ public sealed class PipelineViewModel(
     public PipelineGroupViewModel Group { get; set; } = new(id.ToString(), name, project) { PipelineWatchKey = id.ToString(), ScopeLabel = "Following pipeline" };
     public DateTimeOffset QueuedAt { get; init; }
     public int RunId { get; init; }
+    public bool AnimateArrival { get; set; }
+    public IReadOnlyList<RunSnapshot> NewerRuns { get; set; } = [];
+    public bool HasNewerRuns => NewerRuns.Count > 0;
+    public string NewerRunsLabel => $"{NewerRuns.Count} new";
     public string RemoveLabel => IsPinned ? "Unpin run" : "Stop following pipeline";
     public Uri? BrowserLink { get; init; }
     public string SyncStatus { get; init; } = "Demo data";

@@ -87,6 +87,33 @@ public sealed class AzureDevOpsProvider(HttpClient http, ICredentialStore creden
         return builds.DistinctBy(run => run.Id).ToArray();
     }
 
+    public async Task<bool> BranchExistsAsync(PipelineReference pipeline, Guid repositoryId, string branch, CancellationToken cancellationToken)
+    {
+        if (!branch.StartsWith("refs/heads/", StringComparison.Ordinal))
+        {
+            throw new ArgumentException("Only Git branch refs can be checked.", nameof(branch));
+        }
+        string path = $"_apis/git/repositories/{repositoryId:D}/refs?filter={Uri.EscapeDataString(branch["refs/".Length..])}";
+        var tokens = new HashSet<string>();
+        string? token = null;
+        do
+        {
+            ApiResponse response = await GetAsync(pipeline.Organization, pipeline.ProjectId ?? pipeline.Project,
+                path + (token is null ? "" : $"&continuationToken={Uri.EscapeDataString(token)}"), cancellationToken);
+            if (ReadArray(response.Body, "value").Any(item => ReadString(item, "name") == branch))
+            {
+                return true;
+            }
+            token = response.ContinuationToken;
+            if (token is not null && (!tokens.Add(token) || tokens.Count > 1000))
+            {
+                throw new ProviderException("Azure DevOps branch pagination did not terminate.");
+            }
+        }
+        while (token is not null);
+        return false;
+    }
+
     public async Task<RunSnapshot> GetRunAsync(PipelineReference pipeline, int runId, CancellationToken cancellationToken)
     {
         ApiResponse build = await GetAsync(pipeline.Organization, pipeline.Project, $"_apis/build/builds/{runId}", cancellationToken);
@@ -175,8 +202,10 @@ public sealed class AzureDevOpsProvider(HttpClient http, ICredentialStore creden
                 throw response.StatusCode switch
                 {
                     HttpStatusCode.Unauthorized => new ProviderException("Azure DevOps rejected the PAT. It may be invalid or expired."),
-                    HttpStatusCode.Forbidden => new ProviderException("Access denied. Check the PAT Build (Read) scope and project/pipeline permissions."),
-                    HttpStatusCode.NotFound => new ProviderException("The project, pipeline, run or timeline was not found or is inaccessible."),
+                    HttpStatusCode.Forbidden => new ProviderException(path.StartsWith("_apis/git/", StringComparison.Ordinal)
+                        ? "Access denied. Check the PAT Code (Read) scope and repository permissions."
+                        : "Access denied. Check the PAT Build (Read) scope and project/pipeline permissions."),
+                    HttpStatusCode.NotFound => new ProviderException("The requested Azure DevOps resource was not found or is inaccessible."),
                     HttpStatusCode.TooManyRequests => new ProviderException("Azure DevOps rate limit reached.", retry ?? TimeSpan.FromMinutes(1)),
                     HttpStatusCode.ServiceUnavailable => new ProviderException("Azure DevOps is temporarily unavailable.", retry),
                     _ when (int)response.StatusCode is >= 300 and < 400 => new ProviderException("Azure DevOps redirected the request. Redirects are blocked to protect the PAT."),
@@ -247,9 +276,12 @@ public sealed class AzureDevOpsProvider(HttpClient http, ICredentialStore creden
         {
             throw new ProviderException("The completed run has no finish time yet. It will be retried.");
         }
+        Guid? repositoryId = build.TryGetProperty("repository", out JsonElement repository) &&
+            OptionalString(repository, "type") == "TfsGit" &&
+            Guid.TryParse(OptionalString(repository, "id"), out Guid gitId) ? gitId : null;
         return new(pipeline, ReadId(build, "id"), ReadString(build, "buildNumber"), ReadString(build, "sourceBranch"),
             MapStatus(OptionalString(build, "status"), OptionalString(build, "result")), queued.Value,
-            ReadDate(build, "startTime"), ReadDate(build, "finishTime"), []);
+            ReadDate(build, "startTime"), ReadDate(build, "finishTime"), []) { GitRepositoryId = repositoryId };
     }
 
     public static PipelineStatus MapStatus(string? state, string? result)

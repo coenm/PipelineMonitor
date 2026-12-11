@@ -30,6 +30,8 @@ public sealed record RunSnapshot(
     DateTimeOffset QueuedAt, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt,
     IReadOnlyList<StageSnapshot> Stages)
 {
+    public Guid? GitRepositoryId { get; init; }
+
     [JsonIgnore]
     public string Key => $"{Pipeline.Key}/{Id}";
 
@@ -38,14 +40,35 @@ public sealed record RunSnapshot(
         || (Status == PipelineStatus.Unknown && FinishedAt is null);
 }
 
+public enum NewerRunScope { None, SameBranch, SamePipeline }
+
+public sealed record RunCleanup(PipelineStatus? Status = PipelineStatus.Succeeded, NewerRunScope NewerRun = NewerRunScope.SameBranch,
+    bool HideDeletedBranches = true)
+{
+    public void Validate()
+    {
+        if ((Status is PipelineStatus status && !Enum.IsDefined(status)) || !Enum.IsDefined(NewerRun))
+        {
+            throw new ArgumentException("Select a supported run status and newer-run scope.");
+        }
+    }
+}
+
 public sealed record Watch(PipelineReference Pipeline, int? RunId = null, string Branch = "")
 {
     public bool Enabled { get; init; } = true;
     public DateTimeOffset? Checkpoint { get; init; }
     public IReadOnlyList<RunSnapshot> Runs { get; init; } = [];
+    public RunCleanup Cleanup { get; init; } = new();
+    public IReadOnlyList<RunSnapshot> NewerRuns { get; init; } = [];
+    public DateTimeOffset? NewerRunsCheckedAt { get; init; }
+    public IReadOnlyList<MissingBranch> MissingBranches { get; init; } = [];
+    public RunSnapshot? LatestStartedOnOtherBranch { get; init; }
     [JsonIgnore]
     public string Key => $"{Pipeline.Key}/{RunId?.ToString() ?? "pipeline"}";
 }
+
+public sealed record MissingBranch(Guid RepositoryId, string Name);
 
 public sealed record MonitorPreferences
 {
@@ -93,7 +116,7 @@ public sealed record MonitorState
 
 public sealed record MonitorEvent(string Key, string Title, string Message);
 public sealed record WatchHealth(string Key, DateTimeOffset? LastSuccess, string? Error, DateTimeOffset NextPoll);
-public sealed record MonitorUpdate(MonitorState State, IReadOnlyList<WatchHealth> Health, IReadOnlyList<MonitorEvent> Events);
+public sealed record MonitorUpdate(MonitorState State, IReadOnlyList<WatchHealth> Health, IReadOnlyList<MonitorEvent> Events, DateTimeOffset ObservedAt);
 public sealed record SearchPage(IReadOnlyList<PipelineReference> Pipelines, string? ContinuationToken);
 public sealed record ResolvedPipeline(PipelineReference Pipeline, int? RunId);
 
@@ -104,6 +127,7 @@ public interface IPipelineProvider
     Task<ResolvedPipeline> ResolveAsync(string link, CancellationToken cancellationToken);
     Task<IReadOnlyList<RunSnapshot>> ListRunsAsync(PipelineReference pipeline, DateTimeOffset? since, CancellationToken cancellationToken);
     Task<RunSnapshot> GetRunAsync(PipelineReference pipeline, int runId, CancellationToken cancellationToken);
+    Task<bool> BranchExistsAsync(PipelineReference pipeline, Guid repositoryId, string branch, CancellationToken cancellationToken);
 }
 
 public interface ICredentialStore

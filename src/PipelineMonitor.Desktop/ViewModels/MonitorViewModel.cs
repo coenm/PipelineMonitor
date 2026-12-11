@@ -35,7 +35,8 @@ public sealed class MonitorViewModel : ObservableObject
     private string _notificationStatus = string.Empty;
     private IReadOnlyList<PipelineViewModel> _visiblePipelines;
     private bool _ready;
-    private bool _refreshing;
+    private Task _refreshTask = Task.CompletedTask;
+    private int _pendingAdditions;
     private string _monitorStatus = "Loading monitoring settings...";
     private MonitorState? _renderedState;
     private string _renderedHealth = string.Empty;
@@ -80,6 +81,7 @@ public sealed class MonitorViewModel : ObservableObject
     }
     public int ActivePollSeconds { get => _activePollSeconds; set => SetProperty(ref _activePollSeconds, value); }
     public int IdlePollSeconds { get => _idlePollSeconds; set => SetProperty(ref _idlePollSeconds, value); }
+    public bool IsAddingSelection => _pendingAdditions != 0;
 
     public async Task InitializeAsync(CancellationToken cancellationToken)
     {
@@ -113,19 +115,44 @@ public sealed class MonitorViewModel : ObservableObject
         }
     }
 
-    public async Task RefreshAsync(CancellationToken cancellationToken)
+    public async Task AddSelectionAsync(Watch selection, CancellationToken cancellationToken)
     {
-        if (!_ready || _refreshing || Engine is null)
-        {
-            return;
-        }
-        _refreshing = true;
+        _pendingAdditions++;
+        OnPropertyChanged(nameof(IsAddingSelection));
         try
         {
-            MonitorUpdate update = await Engine.PollAsync(cancellationToken);
+            MonitorEngine engine = Engine ?? throw new InvalidOperationException("Adding a pipeline requires live mode.");
+            await Task.Run(() => engine.AddAsync(selection, cancellationToken), cancellationToken);
+            ConnectionOrganization = selection.Pipeline.Organization;
+            ConnectionProject = selection.Pipeline.Project;
+            await _refreshTask;
+            await RefreshAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+        catch (Exception exception) when (UiOperation.IsExpectedError(exception))
+        {
+            ReportBackendError($"Could not add {selection.Pipeline.Name}: {exception.Message}");
+        }
+        finally
+        {
+            _pendingAdditions--;
+            OnPropertyChanged(nameof(IsAddingSelection));
+        }
+    }
+
+    public Task RefreshAsync(CancellationToken cancellationToken) =>
+        !_ready || !_refreshTask.IsCompleted || Engine is null
+            ? _refreshTask : _refreshTask = RefreshCoreAsync(Engine, cancellationToken);
+
+    private async Task RefreshCoreAsync(MonitorEngine engine, CancellationToken cancellationToken)
+    {
+        try
+        {
+            MonitorUpdate update = await Task.Run(() => engine.PollAsync(cancellationToken), cancellationToken);
             string signature = string.Join("|", update.Health);
-            if (ReferenceEquals(update.State, Engine.State) &&
-                (!ReferenceEquals(_renderedState, update.State) || signature != _renderedHealth))
+            if (ReferenceEquals(update.State, engine.State) &&
+                (!ReferenceEquals(_renderedState, update.State) || signature != _renderedHealth ||
+                    Pipelines.Any(row => row.RunId > 0 && row.QueuedAt < RunVisibility.Cutoff(update.ObservedAt))))
             {
                 ApplyUpdate(update);
                 _renderedState = update.State;
@@ -140,10 +167,6 @@ public sealed class MonitorViewModel : ObservableObject
         catch (Exception exception) when (UiOperation.IsExpectedError(exception))
         {
             ReportBackendError(exception.Message);
-        }
-        finally
-        {
-            _refreshing = false;
         }
     }
 
@@ -236,7 +259,14 @@ public sealed class MonitorViewModel : ObservableObject
         : Engine.State.Watches.Select(watch => new ManagedPipeline(watch.Key, watch.Pipeline.Name,
             $"{watch.Pipeline.Organization} / {watch.Pipeline.Project}",
             watch.RunId is int runId ? $"Run #{runId} only" : "Pipeline and future runs",
-            watch.Branch, watch.Enabled, watch.RunId is null)).ToArray();
+            watch.Branch, watch.Enabled, watch.RunId is null, watch.Cleanup)).ToArray();
+
+    public async Task FollowNewerRunAsync(string watchKey, int runId, bool replace, CancellationToken cancellationToken)
+    {
+        MonitorEngine engine = Engine ?? throw new InvalidOperationException("Following a run requires live mode.");
+        await engine.FollowNewerRunAsync(watchKey, runId, replace, cancellationToken);
+        await ReloadSelectionsAsync(cancellationToken);
+    }
 
     private void ApplyUpdate(MonitorUpdate update)
     {
@@ -256,32 +286,34 @@ public sealed class MonitorViewModel : ObservableObject
                     : $"Following pipeline{(pipelineWatch.Branch.Length == 0 ? "" : $" / {pipelineWatch.Branch}")}{(pipelineWatch.Enabled ? "" : " (paused)")}",
             };
         });
-        var pins = update.State.Watches.Where(watch => watch.RunId is not null).ToDictionary(watch => $"{watch.Pipeline.Key}/{watch.RunId}", watch => watch.Key);
+        var pins = update.State.Watches.Where(watch => watch.RunId is not null).ToDictionary(watch => $"{watch.Pipeline.Key}/{watch.RunId}");
+        var previousSets = _renderedState?.Watches.Where(watch => watch.RunId is null).ToDictionary(watch => watch.Key);
         var rows = new List<PipelineViewModel>();
         foreach (Watch watch in update.State.Watches.OrderByDescending(watch => watch.Enabled))
         {
             WatchHealth? health = update.Health.FirstOrDefault(item => item.Key == watch.Key);
-            if (watch.Runs.Count == 0)
+            IReadOnlyList<RunSnapshot> shown = RunVisibility.VisibleRuns(watch, update.ObservedAt);
+            if (shown.Count == 0 && (watch.RunId is null || watch.Runs.Count == 0))
             {
                 rows.Add(new PipelineViewModel(watch.Pipeline.DefinitionId, watch.Pipeline.Name,
-                    $"{watch.Pipeline.Organization} / {watch.Pipeline.Project}", watch.Branch, "No run yet",
+                    $"{watch.Pipeline.Organization} / {watch.Pipeline.Project}", watch.Branch, watch.Runs.Count == 0 ? "No run yet" : "No visible runs",
                     RunState.Unknown, TimeSpan.Zero, [])
                 {
                     Key = watch.Key, PipelineKey = watch.Pipeline.Key, WatchKey = watch.Key, IsStale = health?.Error is not null,
                     IsPaused = !watch.Enabled,
                     PinnedWatchKey = watch.RunId is not null ? watch.Key : null,
-                    SyncStatus = !watch.Enabled ? "Monitoring paused. Resume in Manage pipelines." : health?.Error ?? "No run matches this selection.",
+                    SyncStatus = !watch.Enabled ? "Monitoring paused. Resume in Manage pipelines." : health?.Error ?? "No run matches this selection and its cleanup rules.",
                     BrowserLink = AzureDevOpsLink.BrowserUri(watch.Pipeline.Organization, watch.Pipeline.Project, watch.Pipeline.DefinitionId, watch.RunId),
                 });
             }
-            IEnumerable<RunSnapshot> shown = watch.Runs;
-            if (watch.RunId is null)
+            Watch? previous = previousSets?.GetValueOrDefault(watch.Key);
+            var knownRuns = previous?.Runs.Select(run => run.Key).ToHashSet();
+            foreach (RunSnapshot run in shown)
             {
-                var latest = watch.Runs.OrderByDescending(run => run.QueuedAt).ThenByDescending(run => run.Id)
-                    .DistinctBy(run => run.Branch).Select(run => run.Key).ToHashSet();
-                shown = watch.Runs.Where(run => run.IsActive || latest.Contains(run.Key) || pins.ContainsKey(run.Key));
+                PipelineViewModel row = PipelineViewModel.FromSnapshot(run, watch, health, update.ObservedAt);
+                row.AnimateArrival = previous?.Checkpoint is not null && knownRuns?.Contains(run.Key) == false;
+                rows.Add(row);
             }
-            rows.AddRange(shown.Select(run => PipelineViewModel.FromSnapshot(run, watch, health, DateTimeOffset.UtcNow)));
         }
         Pipelines = rows.DistinctBy(row => row.Key)
             .OrderBy(row => groups[row.PipelineKey].Name, StringComparer.OrdinalIgnoreCase)
@@ -290,7 +322,11 @@ public sealed class MonitorViewModel : ObservableObject
         foreach (PipelineViewModel row in Pipelines)
         {
             row.Group = groups[row.PipelineKey];
-            row.PinnedWatchKey ??= pins.GetValueOrDefault(row.Key);
+            if (pins.TryGetValue(row.Key, out Watch? pin))
+            {
+                row.PinnedWatchKey = pin.Key;
+                row.NewerRuns = pin.NewerRuns.Where(run => run.QueuedAt >= RunVisibility.Cutoff(update.ObservedAt)).ToArray();
+            }
             row.TrackingLabel = row.IsPinned ? $"Pinned run{(row.Group.FollowsPipeline ? " / also following pipeline" : "")}" : row.Group.ScopeLabel;
         }
         RefreshList();

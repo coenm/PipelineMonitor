@@ -10,13 +10,15 @@ using PipelineMonitor.Core;
 
 public sealed class JsonMonitorStateStore(PrivateFileStore files) : IMonitorStateStore
 {
+    private const int MaxStateBytes = 16 * 1024 * 1024;
+
     public async Task<MonitorState> LoadAsync(CancellationToken cancellationToken)
     {
         string path = Path.Combine(files.DirectoryPath, "monitor.json");
         try
         {
             await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            if (stream.Length > 16 * 1024 * 1024)
+            if (stream.Length > MaxStateBytes)
             {
                 throw new InvalidDataException("The monitoring state exceeds the 16 MB safety limit.");
             }
@@ -30,11 +32,14 @@ public sealed class JsonMonitorStateStore(PrivateFileStore files) : IMonitorStat
             foreach (Watch watch in state.Watches)
             {
                 if (watch is null || watch.Pipeline is null || watch.Runs is null || watch.Branch is null ||
+                    watch.Cleanup is null || watch.NewerRuns is null || watch.MissingBranches is null ||
                     watch.Pipeline.DefinitionId <= 0 || watch.RunId is <= 0 ||
-                    watch.Runs.Any(run => run is null || run.Pipeline is null || run.Stages is null || run.Id <= 0))
+                    watch.Runs.Concat(watch.NewerRuns).Any(run => run is null || run.Pipeline is null || run.Stages is null || run.Id <= 0) ||
+                    watch.MissingBranches.Any(branch => branch is null || string.IsNullOrEmpty(branch.Name)))
                 {
                     throw new InvalidDataException("The stored pipeline selection is invalid. It has not been overwritten.");
                 }
+                watch.Cleanup.Validate();
                 AzureDevOpsLink.NormalizeOrganization(watch.Pipeline.Organization);
                 AzureDevOpsLink.ValidateProject(watch.Pipeline.Project);
             }
@@ -54,6 +59,13 @@ public sealed class JsonMonitorStateStore(PrivateFileStore files) : IMonitorStat
         }
     }
 
-    public Task SaveAsync(MonitorState state, CancellationToken cancellationToken) =>
-        files.WriteAsync("monitor.json", JsonSerializer.SerializeToUtf8Bytes(state), cancellationToken);
+    public Task SaveAsync(MonitorState state, CancellationToken cancellationToken)
+    {
+        byte[] data = JsonSerializer.SerializeToUtf8Bytes(state);
+        if (data.Length > MaxStateBytes)
+        {
+            throw new InvalidDataException("The monitoring state exceeds the 16 MB safety limit. Remove unused selections to continue.");
+        }
+        return files.WriteAsync("monitor.json", data, cancellationToken);
+    }
 }

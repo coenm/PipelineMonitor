@@ -265,10 +265,14 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid>
+                                    <Grid Loaded="OnRunRowLoaded">
                                         <Grid.RowDefinitions><RowDefinition Height="16" /><RowDefinition Height="Auto" MinHeight="12" /></Grid.RowDefinitions>
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                        <Button Grid.Column="3" Grid.RowSpan="2" Content="&#xE74D;" FontFamily="Segoe Fluent Icons"
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <Button Grid.Column="3" Grid.RowSpan="2" Content="{Binding NewerRunsLabel}" Click="OnNewerRuns"
+                                                Foreground="{DynamicResource AmberBrush}" Background="Transparent" Padding="4,0" FontSize="10"
+                                                Visibility="{Binding HasNewerRuns, Converter={StaticResource VisibleWhenTrue}}"
+                                                ToolTip="Review newer runs on this branch" AutomationProperties.Name="{Binding NewerRunsLabel}" />
+                                        <Button Grid.Column="4" Grid.RowSpan="2" Content="&#xE74D;" FontFamily="Segoe Fluent Icons"
                                                 Style="{StaticResource PassiveAction}"
                                                 Click="OnRemoveWatch" Width="24" Margin="6,0,0,0" Padding="0" Background="Transparent" BorderThickness="0"
                                                 Visibility="{Binding IsPinned, Converter={StaticResource VisibleWhenTrue}}"
@@ -419,6 +423,10 @@
                                     Padding="6,3" FontSize="10" Background="Transparent" BorderThickness="0" />
                         </Border>
                     </StackPanel>
+                    <ProgressBar DockPanel.Dock="Right" Width="48" Height="3" Margin="8,0" VerticalAlignment="Center"
+                                 IsIndeterminate="True" Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource LineBrush}"
+                                 Visibility="{Binding IsAddingSelection, Converter={StaticResource VisibleWhenTrue}}"
+                                 ToolTip="Adding to monitor" AutomationProperties.Name="Adding to monitor" />
                     <TextBlock Text="{Binding MonitorStatus}" ToolTip="{Binding MonitorStatus}" TextTrimming="CharacterEllipsis"
                                Style="{StaticResource MutedText}" FontSize="10" VerticalAlignment="Center" />
                 </DockPanel>

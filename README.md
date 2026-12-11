@@ -26,7 +26,7 @@ welke stage bezig is, waar een approval nodig is en wanneer een run klaar is.
 | | |
 | :--- | :--- |
 | **Volg alleen wat relevant is** | Voeg pipelines toe via zoeken, een geplakte URL of slepen vanuit je browser. |
-| **Overzicht per branch** | De nieuwste bekende run per branch blijft zichtbaar, naast oudere actieve runs en expliciet vastgezette runs. |
+| **Overzicht per branch** | Nieuwe runs verschijnen automatisch bij gevolgde pipelines. Stel per pipeline in welke oudere runs verborgen worden. |
 | **Zie de voortgang** | Gekleurde stagebolletjes, bewegende golven, jobvoortgang, looptijden en approvalstatus. |
 | **Krijg een seintje** | Meldingen bij geslaagde en mislukte runs, stagefouten en nieuwe approvals. Kies Windows-notificaties of in-app meldingen. |
 | **Werk met een overlay** | Always-on-top, instelbare transparantie en een passieve weergave waar je doorheen kunt klikken. |
@@ -62,6 +62,8 @@ echte projectgegevens of credentials. De golven in actieve stages bewegen in de 
   de .NET Desktop Runtime, of een compatibele nieuwere SDK met die runtime.
 - Voor live monitoring: een Azure DevOps Services-account en een PAT met
   **Build (Read)** en toegang tot de gewenste projecten en pipelines.
+- Voor het herkennen van verwijderde branches in Azure Repos heeft de PAT ook
+  **Code (Read)** en leestoegang tot de repository nodig.
 
 Voer vanuit de repository uit:
 
@@ -89,6 +91,8 @@ De demo doet geen DevOps-aanvragen en wijzigt je opgeslagen monitoringinstelling
    sleep een pipeline-/runlink vanuit je browser naar het hoofdvenster.
 5. Kies of je de pipeline en toekomstige runs volgt, of alleen een specifieke run.
    Stel eventueel een exact branchfilter in, bijvoorbeeld `main` of `refs/heads/main`.
+   **Add to monitor** sluit het venster. Tijdens de eerste synchronisatie toont
+   de statusbalk van het hoofdvenster een kleine voortgangsbalk.
 6. Kies in Preferences je notificatiekanaal en pollingintervallen en bewaar met
    **Save / Done**. Standaard wordt elke 15 seconden actief en elke 60 seconden
    inactief gepolld.
@@ -96,6 +100,22 @@ De demo doet geen DevOps-aanvragen en wijzigt je opgeslagen monitoringinstelling
 De eerste synchronisatie vormt een stille uitgangssituatie: bestaande resultaten
 leveren geen reeks historische meldingen op. Windows bepaalt of notificatiebanners
 zichtbaar zijn; controleer ook de notificatie-instellingen en Niet storen.
+
+### Nieuwe runs en opruimregels
+
+- In **Manage → Run cleanup** stel je per gevolgde pipeline een runstatus in
+  en/of eis je dat een nieuwere run is gestart op dezelfde branch of op een
+  willekeurige branch van die pipeline. Als je beide instelt, moeten beide
+  kloppen. Standaard verdwijnt een geslaagde run zodra een nieuwere run op
+  dezelfde branch is gestart.
+- De optie **Hide runs of deleted Git branches** verbergt alleen runs van een
+  aantoonbaar verwijderde Azure Repos-branch. De pipeline blijft gevolgd. Zonder
+  bevestiging wordt een branch niet als verwijderd behandeld.
+- Alle runs verdwijnen uit het overzicht zodra ze ouder zijn dan 30 dagen
+  sinds het in de wachtrij plaatsen, ook actieve en losse runs. De monitor
+  verwijdert niets uit Azure DevOps.
+- Bij een losse run toont **N new** welke nieuwere runs op dezelfde branch
+  zijn gestart. Kies een run en gebruik **Add run** of **Replace current run**.
 
 ## Bediening
 

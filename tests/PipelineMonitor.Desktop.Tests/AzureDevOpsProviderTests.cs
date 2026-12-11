@@ -20,6 +20,34 @@ public sealed class AzureDevOpsProviderTests
         "queueTime":"2026-11-30T08:00:00Z","startTime":"2026-11-30T08:01:00Z","definition":{"id":12}}
         """;
 
+    [Fact]
+    public async Task BranchLookup_ShouldNotTreatAPrefixMatchOrAccessErrorAsEvidenceOfDeletion()
+    {
+        var repository = Guid.NewGuid();
+        int calls = 0;
+        using var http = new HttpClient(new Handler((request, _) =>
+        {
+            Assert.Contains($"/git/repositories/{repository:D}/refs?filter=heads%2Fmain", request.RequestUri!.AbsoluteUri);
+            HttpResponseMessage response = ++calls switch
+            {
+                1 => Json("""{"value":[{"name":"refs/heads/main-extra"}]}"""),
+                2 => Json("""{"value":[{"name":"refs/heads/main"}]}"""),
+                3 => Json("""{"value":[{"name":"refs/heads/main-extra"}]}"""),
+                _ => new(HttpStatusCode.Forbidden),
+            };
+            if (calls == 1)
+            {
+                response.Headers.Add("x-ms-continuationtoken", "next");
+            }
+            return Task.FromResult(response);
+        }));
+        var provider = new AzureDevOpsProvider(http, new TestCredentials(), new TestClock());
+        Assert.True(await provider.BranchExistsAsync(FakePipelineProvider.Pipeline, repository, "refs/heads/main", Cancellation));
+        Assert.False(await provider.BranchExistsAsync(FakePipelineProvider.Pipeline, repository, "refs/heads/main", Cancellation));
+        await Assert.ThrowsAsync<ProviderException>(() =>
+            provider.BranchExistsAsync(FakePipelineProvider.Pipeline, repository, "refs/heads/main", Cancellation));
+    }
+
     [Theory]
     [InlineData("https://dev.azure.com/Org/My%20Project/_build?definitionId=12", "org", "My Project", 12, null)]
     [InlineData("https://org.visualstudio.com/DefaultCollection/demo/_build/results?buildId=100&view=results", "org", "demo", null, 100)]

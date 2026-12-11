@@ -14,6 +14,116 @@ public sealed class MonitorEngineTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Cleanup_ShouldRequireConfiguredStatusAndStartedRun_EvenAcrossABranchFilter()
+    {
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider
+        {
+            Runs = [
+                FakePipelineProvider.Run(100, PipelineStatus.Succeeded) with { FinishedAt = clock.Now },
+                FakePipelineProvider.Run(101, PipelineStatus.Failed) with { FinishedAt = clock.Now },
+                FakePipelineProvider.Run(102, PipelineStatus.Queued, "refs/heads/feature") with { StartedAt = null },
+            ],
+        };
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(provider, store, clock);
+        await engine.InitializeAsync(Cancellation);
+        var watch = new Watch(FakePipelineProvider.Pipeline, Branch: "main")
+        {
+            Cleanup = new(PipelineStatus.Failed, NewerRunScope.SamePipeline),
+        };
+        await engine.AddAsync(watch, Cancellation);
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await monitor.InitializeAsync(Cancellation);
+        Assert.Equal(new[] { 101, 100 }, monitor.VisiblePipelines.Select(row => row.RunId));
+
+        provider.Runs[2] = provider.Runs[2] with { Status = PipelineStatus.Running, StartedAt = clock.Now };
+        clock.Advance();
+        await monitor.RefreshAsync(Cancellation);
+        Assert.Equal(100, Assert.Single(monitor.VisiblePipelines).RunId);
+
+        var manage = new ManagePipelinesViewModel(monitor);
+        await manage.ReloadAsync(Cancellation);
+        manage.NewerRun = NewerRunScope.SameBranch;
+        await manage.SaveAsync(Cancellation);
+        Assert.Equal(NewerRunScope.SameBranch, Assert.Single(store.State.Watches).Cleanup.NewerRun);
+        Assert.Equal(new[] { 101, 100 }, monitor.VisiblePipelines.Select(row => row.RunId));
+    }
+
+    [Fact]
+    public async Task AgeLimit_ShouldHideActiveAndPausedPinnedRuns_OnlyAfterThirtyDays()
+    {
+        var clock = new TestClock();
+        RunSnapshot run = FakePipelineProvider.Run() with { QueuedAt = clock.Now.AddDays(-30) };
+        var provider = new FakePipelineProvider { Runs = [run] };
+        using var engine = new MonitorEngine(provider, new MemoryStateStore(), clock);
+        await engine.InitializeAsync(Cancellation);
+        await engine.AddAsync(new Watch(run.Pipeline, run.Id) { Runs = [run], Enabled = false }, Cancellation);
+        await engine.AddAsync(new Watch(run.Pipeline), Cancellation);
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await monitor.InitializeAsync(Cancellation);
+        Assert.Equal(run.Id, Assert.Single(monitor.VisiblePipelines).RunId);
+
+        clock.Now = clock.Now.AddTicks(1);
+        await monitor.RefreshAsync(Cancellation);
+        Assert.DoesNotContain(monitor.VisiblePipelines, row => row.RunId == run.Id);
+        Assert.Empty(engine.State.Watches.Single(watch => watch.RunId is null).Runs);
+        Assert.Equal(1, provider.DetailCalls);
+    }
+
+    [Fact]
+    public async Task DeletedBranch_ShouldHideOnlyConfirmedMissingBranch_AndExposeLookupFailure()
+    {
+        var clock = new TestClock();
+        var repository = Guid.NewGuid();
+        var provider = new FakePipelineProvider { Runs = [
+            FakePipelineProvider.Run() with { GitRepositoryId = repository },
+            FakePipelineProvider.Run(101, branch: "refs/heads/feature") with { GitRepositoryId = repository },
+        ] };
+        provider.DeletedBranches.Add("refs/heads/feature");
+        using var engine = new MonitorEngine(provider, new MemoryStateStore(), clock);
+        await engine.InitializeAsync(Cancellation);
+        await engine.AddAsync(new(FakePipelineProvider.Pipeline), Cancellation);
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await monitor.InitializeAsync(Cancellation);
+        Assert.Equal(100, Assert.Single(monitor.VisiblePipelines).RunId);
+
+        clock.Advance();
+        provider.BranchError = new ProviderException("Access denied");
+        await monitor.RefreshAsync(Cancellation);
+        Assert.Equal(new[] { 101, 100 }, monitor.VisiblePipelines.Select(row => row.RunId));
+        Assert.Contains("Access denied", monitor.MonitorStatus);
+    }
+
+    [Fact]
+    public async Task PinnedRun_ShouldListStartedRunsOnSameBranch_AndReplaceAtomically()
+    {
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider { Runs = [
+            FakePipelineProvider.Run(), FakePipelineProvider.Run(101), FakePipelineProvider.Run(102),
+            FakePipelineProvider.Run(103, branch: "refs/heads/feature"),
+            FakePipelineProvider.Run(104, PipelineStatus.Queued) with { StartedAt = null },
+        ] };
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(provider, store, clock);
+        await engine.InitializeAsync(Cancellation);
+        var pin = new Watch(FakePipelineProvider.Pipeline, 100);
+        await engine.AddAsync(pin, Cancellation);
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await monitor.InitializeAsync(Cancellation);
+        Assert.Equal(new[] { 102, 101 }, Assert.Single(monitor.VisiblePipelines).NewerRuns.Select(run => run.Id));
+
+        await monitor.FollowNewerRunAsync(pin.Key, 101, false, Cancellation);
+        Assert.Equal(new int?[] { 100, 101 }, store.State.Watches.Select(watch => watch.RunId));
+        store.SaveFailure = new IOException("Disk unavailable");
+        await Assert.ThrowsAsync<IOException>(() => monitor.FollowNewerRunAsync(pin.Key, 102, true, Cancellation));
+        Assert.Equal(new int?[] { 100, 101 }, engine.State.Watches.Select(watch => watch.RunId));
+        store.SaveFailure = null;
+        await monitor.FollowNewerRunAsync(pin.Key, 102, true, Cancellation);
+        Assert.Equal(new int?[] { 101, 102 }, store.State.Watches.Select(watch => watch.RunId));
+    }
+
+    [Fact]
     public async Task Retention_ShouldKeepLatestKnownRunPerBranchAcrossRestart()
     {
         var clock = new TestClock();
@@ -194,14 +304,14 @@ public sealed class MonitorEngineTests
         var add = new AddDevOpsPipelineViewModel(model, "commerce");
         await add.SearchAsync(false, Cancellation);
         add.OnlyThisRun = true;
-        await Assert.ThrowsAsync<ArgumentException>(() => add.AddAsync(Cancellation));
+        Assert.Throws<ArgumentException>(() => add.GetSelection());
         await add.LoadRunsAsync(Cancellation);
         Assert.Null(add.SelectedRun);
         add.SelectedRun = add.Runs[0];
-        await add.AddAsync(Cancellation);
+        await model.AddSelectionAsync(add.GetSelection(), Cancellation);
         Assert.Equal(100, Assert.Single(engine.State.Watches).RunId);
         Assert.Single(model.VisiblePipelines);
-        await Assert.ThrowsAsync<ArgumentException>(() => add.AddAsync(Cancellation));
+        await Assert.ThrowsAsync<ArgumentException>(() => engine.AddAsync(add.GetSelection(), Cancellation));
         await engine.RemoveAsync(engine.State.Watches[0].Key, Cancellation);
         await model.RefreshAsync(Cancellation);
         Assert.Empty(model.VisiblePipelines);
@@ -262,7 +372,7 @@ public sealed class MonitorEngineTests
         add.Query = "different";
         Assert.Null(add.SelectedPipeline);
         Assert.Empty(add.Matches);
-        await Assert.ThrowsAsync<ArgumentException>(() => add.AddAsync(Cancellation));
+        Assert.Throws<ArgumentException>(() => add.GetSelection());
     }
 
     [Fact]

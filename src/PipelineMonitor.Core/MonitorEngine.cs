@@ -34,6 +34,7 @@ public sealed class MonitorEngine(
 
     public async Task AddAsync(Watch watch, CancellationToken cancellationToken)
     {
+        watch.Cleanup.Validate();
         await ChangeAsync(state =>
         {
             if (state.Watches.Any(existing => existing.Key == watch.Key))
@@ -47,6 +48,28 @@ public sealed class MonitorEngine(
             return state with { Watches = [.. state.Watches, watch] };
         }, cancellationToken);
     }
+
+    public Task FollowNewerRunAsync(string key, int runId, bool replace, CancellationToken cancellationToken) =>
+        ChangeAsync(state =>
+        {
+            Watch watch = state.Watches.FirstOrDefault(item => item.Key == key && item.RunId is not null)
+                ?? throw new ArgumentException("The original run is no longer monitored.");
+            DateTimeOffset cutoff = RunVisibility.Cutoff(clock.GetUtcNow());
+            RunSnapshot candidate = watch.NewerRuns.FirstOrDefault(run => run.Id == runId && run.QueuedAt >= cutoff)
+                ?? throw new ArgumentException("This newer run is no longer available. Reopen the list.");
+            if (!watch.Runs.Any(run => run.QueuedAt >= cutoff))
+            {
+                throw new ArgumentException("The original run is outside the 30-day monitoring window.");
+            }
+            Watch next = new(watch.Pipeline, candidate.Id) { Runs = [candidate], Enabled = !replace || watch.Enabled };
+            bool alreadyWatched = state.Watches.Any(item => item.Key == next.Key);
+            if (alreadyWatched && !replace)
+            {
+                throw new ArgumentException("This run is already monitored.");
+            }
+            IEnumerable<Watch> remaining = state.Watches.Where(item => !replace || item.Key != key);
+            return state with { Watches = (alreadyWatched ? remaining : remaining.Append(next)).ToArray() };
+        }, cancellationToken, () => { if (replace) ClearHealth(key); });
 
     public async Task RemoveAsync(string key, CancellationToken cancellationToken)
     {
@@ -79,9 +102,10 @@ public sealed class MonitorEngine(
         });
     }
 
-    public async Task UpdateWatchAsync(string key, string branch, bool enabled, CancellationToken cancellationToken)
+    public async Task UpdateWatchAsync(string key, string branch, bool enabled, CancellationToken cancellationToken, RunCleanup? cleanup = null)
     {
         ArgumentNullException.ThrowIfNull(branch);
+        cleanup?.Validate();
         branch = branch.Trim();
         if (branch.Any(char.IsControl))
         {
@@ -100,8 +124,12 @@ public sealed class MonitorEngine(
             {
                 Branch = branch,
                 Enabled = enabled,
-                Checkpoint = branchChanged ? null : watch.Checkpoint,
+                Checkpoint = branchChanged || (cleanup?.NewerRun == NewerRunScope.SamePipeline &&
+                    watch.Cleanup.NewerRun != NewerRunScope.SamePipeline && branch.Length > 0) ? null : watch.Checkpoint,
                 Runs = branchChanged ? [] : watch.Runs,
+                Cleanup = cleanup ?? watch.Cleanup,
+                MissingBranches = branchChanged || cleanup is { HideDeletedBranches: false } ? [] : watch.MissingBranches,
+                LatestStartedOnOtherBranch = branchChanged ? null : watch.LatestStartedOnOtherBranch,
             };
             return state with { Watches = state.Watches.Select(item => item.Key == key ? replacement : item).ToArray() };
         }, cancellationToken, () => ClearHealth(key));
@@ -185,11 +213,21 @@ public sealed class MonitorEngine(
             var notified = State.NotifiedEvents.ToHashSet(StringComparer.Ordinal);
             var notifications = new List<MonitorEvent>();
             var details = new Dictionary<string, RunSnapshot>();
+            var branchChecks = new Dictionary<(string Organization, MissingBranch Branch), bool>();
+            var branchErrors = new Dictionary<string, ProviderException>(StringComparer.OrdinalIgnoreCase);
+            DateTimeOffset cutoff = RunVisibility.Cutoff(clock.GetUtcNow());
             bool changed = false;
             for (int index = 0; index < watches.Count; index++)
             {
                 Watch watch = watches[index];
-                if (!watch.Enabled)
+                RunSnapshot[] retainedRuns = watch.Runs.Where(run => run.QueuedAt >= cutoff).ToArray();
+                RunSnapshot[] retainedNewer = watch.NewerRuns.Where(run => run.QueuedAt >= cutoff).ToArray();
+                if ((watch.RunId is null && retainedRuns.Length != watch.Runs.Count) || retainedNewer.Length != watch.NewerRuns.Count)
+                {
+                    watch = watches[index] = watch with { Runs = watch.RunId is null ? retainedRuns : watch.Runs, NewerRuns = retainedNewer };
+                    changed = true;
+                }
+                if (!watch.Enabled || (watch.RunId is not null && watch.Runs.Count > 0 && retainedRuns.Length == 0))
                 {
                     continue;
                 }
@@ -206,34 +244,63 @@ public sealed class MonitorEngine(
                 try
                 {
                     var snapshots = new List<RunSnapshot>();
+                    var previousRuns = watch.Runs.ToDictionary(run => run.Id);
+                    IReadOnlyList<RunSnapshot> newerRuns = watch.NewerRuns;
+                    DateTimeOffset? newerRunsCheckedAt = watch.NewerRunsCheckedAt;
+                    RunSnapshot? latestOther = watch.LatestStartedOnOtherBranch;
+                    string? auxiliaryError = null;
                     if (watch.RunId is int runId)
                     {
-                        snapshots.Add(await GetDetailsAsync(watch.Pipeline, runId, details, cancellationToken));
+                        RunSnapshot run = await GetDetailsAsync(watch.Pipeline, runId, details, cancellationToken);
+                        snapshots.Add(run);
+                        if (run.QueuedAt >= cutoff)
+                        {
+                            try
+                            {
+                                newerRuns = await FindNewerRunsAsync(watch, run, cutoff, cancellationToken);
+                                newerRunsCheckedAt = now;
+                            }
+                            catch (ProviderException exception)
+                            {
+                                auxiliaryError = $"Could not check for newer runs: {exception.Message}";
+                                RecordOrganizationRetry(watch, exception);
+                            }
+                        }
                     }
                     else
                     {
                         IReadOnlyList<RunSnapshot> summaries = await provider.ListRunsAsync(
-                            watch.Pipeline, watch.Checkpoint?.Subtract(TimeSpan.FromMinutes(5)), cancellationToken);
+                            watch.Pipeline, watch.Checkpoint is DateTimeOffset checkpoint && checkpoint.AddMinutes(-5) > cutoff
+                                ? checkpoint.AddMinutes(-5) : cutoff, cancellationToken);
                         foreach (RunSnapshot summary in summaries)
                         {
-                            if (!MatchesBranch(watch, summary))
+                            if (summary.QueuedAt < cutoff)
                             {
                                 continue;
                             }
-                            RunSnapshot? previous = watch.Runs.FirstOrDefault(run => run.Id == summary.Id);
+                            if (!MatchesBranch(watch, summary))
+                            {
+                                if (summary.StartedAt is not null && (latestOther is null || RunVisibility.IsNewer(summary, latestOther)))
+                                {
+                                    latestOther = summary;
+                                }
+                                continue;
+                            }
+                            RunSnapshot? previous = previousRuns.GetValueOrDefault(summary.Id);
                             snapshots.Add(previous is { IsActive: false } && previous.Status == summary.Status && previous.FinishedAt == summary.FinishedAt
-                                ? previous
+                                ? previous with { GitRepositoryId = summary.GitRepositoryId ?? previous.GitRepositoryId }
                                 : await GetDetailsAsync(watch.Pipeline, summary.Id, details, cancellationToken));
                         }
-                        foreach (RunSnapshot active in watch.Runs.Where(run => run.IsActive && snapshots.All(current => current.Id != run.Id)))
+                        var fetchedIds = snapshots.Select(run => run.Id).ToHashSet();
+                        foreach (RunSnapshot active in watch.Runs.Where(run => run.IsActive && !fetchedIds.Contains(run.Id)))
                         {
                             snapshots.Add(await GetDetailsAsync(watch.Pipeline, active.Id, details, cancellationToken));
                         }
                     }
 
-                    foreach (RunSnapshot run in snapshots)
+                    foreach (RunSnapshot run in snapshots.Where(run => run.QueuedAt >= cutoff))
                     {
-                        foreach (MonitorEvent notification in GetEvents(watch, run))
+                        foreach (MonitorEvent notification in GetEvents(watch.Checkpoint, previousRuns.GetValueOrDefault(run.Id), run))
                         {
                             if (notified.Add(notification.Key))
                             {
@@ -243,16 +310,23 @@ public sealed class MonitorEngine(
                     }
                     RunSnapshot[] retained = snapshots.Concat(watch.Runs)
                         .DistinctBy(run => run.Key).OrderByDescending(run => run.QueuedAt).ThenByDescending(run => run.Id).ToArray();
+                    IReadOnlyList<MissingBranch> missingBranches = [];
+                    if (watch.RunId is null && watch.Cleanup.HideDeletedBranches)
+                    {
+                        (missingBranches, auxiliaryError) = await FindMissingBranchesAsync(watch, retained, branchChecks, branchErrors, cancellationToken);
+                    }
                     watches[index] = watch with
                     {
                         Checkpoint = now,
-                        Runs = retained.Where(run => run.IsActive)
-                            .Concat(retained.DistinctBy(run => run.Branch))
-                            .Concat(retained.Where(run => !run.IsActive).Take(20)).DistinctBy(run => run.Key).ToArray(),
+                        Runs = retained,
+                        NewerRuns = newerRuns,
+                        NewerRunsCheckedAt = newerRunsCheckedAt,
+                        MissingBranches = missingBranches,
+                        LatestStartedOnOtherBranch = latestOther?.QueuedAt >= cutoff ? latestOther : null,
                     };
-                    int interval = watches[index].Runs.Any(run => run.IsActive)
+                    int interval = retained.Any(run => run.QueuedAt >= cutoff && run.IsActive)
                         ? State.Preferences.ActivePollSeconds : State.Preferences.IdlePollSeconds;
-                    _health[watch.Key] = new(watch.Key, now, null, clock.GetUtcNow().AddSeconds(interval));
+                    _health[watch.Key] = new(watch.Key, now, auxiliaryError, clock.GetUtcNow().AddSeconds(interval));
                     _failures.Remove(watch.Key);
                     changed = true;
                 }
@@ -302,7 +376,64 @@ public sealed class MonitorEngine(
     private MonitorUpdate CreateUpdate(IReadOnlyList<MonitorEvent> notifications) =>
         new(State, State.Watches.Select(watch =>
             _health.GetValueOrDefault(watch.Key) ?? new WatchHealth(watch.Key, watch.Checkpoint, null,
-                watch.Enabled ? clock.GetUtcNow() : DateTimeOffset.MaxValue)).ToArray(), notifications);
+                watch.Enabled ? clock.GetUtcNow() : DateTimeOffset.MaxValue)).ToArray(), notifications, clock.GetUtcNow());
+
+    private async Task<IReadOnlyList<RunSnapshot>> FindNewerRunsAsync(Watch watch, RunSnapshot run, DateTimeOffset cutoff,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset since = watch.NewerRunsCheckedAt?.AddMinutes(-5) ?? run.QueuedAt.AddTicks(-1);
+        IReadOnlyList<RunSnapshot> candidates = await provider.ListRunsAsync(watch.Pipeline, since > cutoff ? since : cutoff, cancellationToken);
+        return candidates.Concat(watch.NewerRuns)
+            .Where(candidate => candidate.QueuedAt >= cutoff && candidate.Branch == run.Branch && RunVisibility.IsNewer(candidate, run))
+            .DistinctBy(candidate => candidate.Key).Where(candidate => candidate.StartedAt is not null)
+            .OrderByDescending(candidate => candidate.QueuedAt).ThenByDescending(candidate => candidate.Id).ToArray();
+    }
+
+    private async Task<(IReadOnlyList<MissingBranch>, string?)> FindMissingBranchesAsync(Watch watch, IReadOnlyList<RunSnapshot> runs,
+        Dictionary<(string Organization, MissingBranch Branch), bool> branchChecks, Dictionary<string, ProviderException> branchErrors,
+        CancellationToken cancellationToken)
+    {
+        var missing = new List<MissingBranch>();
+        string? error = null;
+        foreach (MissingBranch branch in runs
+            .Where(run => run.GitRepositoryId.HasValue && run.Branch.StartsWith("refs/heads/", StringComparison.Ordinal))
+            .Select(run => new MissingBranch(run.GitRepositoryId.GetValueOrDefault(), run.Branch)).Distinct())
+        {
+            var key = (watch.Pipeline.Organization, branch);
+            try
+            {
+                if (!branchChecks.TryGetValue(key, out bool exists))
+                {
+                    if (branchErrors.TryGetValue(watch.Pipeline.Organization, out ProviderException? previousError))
+                    {
+                        error = previousError.Message;
+                        continue;
+                    }
+                    exists = await provider.BranchExistsAsync(watch.Pipeline, branch.RepositoryId, branch.Name, cancellationToken);
+                    branchChecks.Add(key, exists);
+                }
+                if (!exists)
+                {
+                    missing.Add(branch);
+                }
+            }
+            catch (ProviderException exception)
+            {
+                error = exception.Message;
+                branchErrors[watch.Pipeline.Organization] = exception;
+                RecordOrganizationRetry(watch, exception);
+            }
+        }
+        return (missing, error is null ? null : $"Could not check Git branches: {error}");
+    }
+
+    private void RecordOrganizationRetry(Watch watch, ProviderException exception)
+    {
+        if (exception.RetryAfter is TimeSpan retryAfter)
+        {
+            _organizationRetry[watch.Pipeline.Organization] = clock.GetUtcNow().Add(retryAfter);
+        }
+    }
 
     private async Task<RunSnapshot> GetDetailsAsync(PipelineReference pipeline, int id, Dictionary<string, RunSnapshot> cache, CancellationToken cancellationToken)
     {
@@ -318,13 +449,12 @@ public sealed class MonitorEngine(
     private static bool MatchesBranch(Watch watch, RunSnapshot run) =>
         watch.Branch.Length == 0 || run.Branch == watch.Branch || run.Branch == $"refs/heads/{watch.Branch}";
 
-    private static IEnumerable<MonitorEvent> GetEvents(Watch watch, RunSnapshot run)
+    private static IEnumerable<MonitorEvent> GetEvents(DateTimeOffset? lastCheckpoint, RunSnapshot? previous, RunSnapshot run)
     {
-        if (watch.Checkpoint is not DateTimeOffset checkpoint)
+        if (lastCheckpoint is not DateTimeOffset checkpoint)
         {
             yield break;
         }
-        RunSnapshot? previous = watch.Runs.FirstOrDefault(item => item.Id == run.Id);
         if (!run.IsActive && (previous is { IsActive: true } || run.FinishedAt > checkpoint))
         {
             yield return new($"{run.Key}/finished/{run.FinishedAt:O}/{run.Status}",

@@ -5,8 +5,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using PipelineMonitor.Core;
 
-public sealed record ManagedPipeline(string Key, string Name, string Project, string Scope, string Branch, bool Enabled, bool CanEditBranch)
+public sealed record ManagedPipeline(string Key, string Name, string Project, string Scope, string Branch, bool Enabled, bool CanEditBranch, RunCleanup? Cleanup = null)
 {
     public string Summary => $"{Scope} / {(Enabled ? "Monitoring" : "Paused")}";
 }
@@ -17,6 +18,9 @@ public sealed class ManagePipelinesViewModel(MonitorViewModel monitor) : Observa
     private ManagedPipeline? _selectedItem;
     private string _branch = string.Empty;
     private bool _enabled;
+    private PipelineStatus? _cleanupStatus;
+    private NewerRunScope _newerRun;
+    private bool _hideDeletedBranches;
 
     public bool IsLive => monitor.IsLive;
     public IReadOnlyList<ManagedPipeline> Items { get => _items; private set => SetProperty(ref _items, value); }
@@ -25,6 +29,19 @@ public sealed class ManagePipelinesViewModel(MonitorViewModel monitor) : Observa
     public bool CanEditBranch => IsLive && SelectedItem?.CanEditBranch == true;
     public string Branch { get => _branch; set => SetProperty(ref _branch, value); }
     public bool Enabled { get => _enabled; set => SetProperty(ref _enabled, value); }
+    public PipelineStatus? CleanupStatus { get => _cleanupStatus; set => SetProperty(ref _cleanupStatus, value); }
+    public NewerRunScope NewerRun { get => _newerRun; set => SetProperty(ref _newerRun, value); }
+    public bool HideDeletedBranches { get => _hideDeletedBranches; set => SetProperty(ref _hideDeletedBranches, value); }
+    public IReadOnlyList<KeyValuePair<PipelineStatus?, string>> CleanupStatuses { get; } =
+        new[] { new KeyValuePair<PipelineStatus?, string>(null, "Any status") }
+            .Concat(Enum.GetValues<PipelineStatus>().Select(status =>
+                new KeyValuePair<PipelineStatus?, string>(status, StageViewModel.LabelFor(StageViewModel.MapState(status))))).ToArray();
+    public IReadOnlyList<KeyValuePair<NewerRunScope, string>> NewerRunScopes { get; } =
+    [
+        new(NewerRunScope.None, "Not required"),
+        new(NewerRunScope.SameBranch, "On the same branch"),
+        new(NewerRunScope.SamePipeline, "On any branch of this pipeline"),
+    ];
 
     public ManagedPipeline? SelectedItem
     {
@@ -35,6 +52,9 @@ public sealed class ManagePipelinesViewModel(MonitorViewModel monitor) : Observa
             {
                 Branch = value?.Branch ?? "";
                 Enabled = value?.Enabled ?? false;
+                CleanupStatus = value?.Cleanup?.Status;
+                NewerRun = value?.Cleanup?.NewerRun ?? NewerRunScope.None;
+                HideDeletedBranches = value?.Cleanup?.HideDeletedBranches ?? false;
                 OnPropertyChanged(nameof(HasSelection));
                 OnPropertyChanged(nameof(CanEditBranch));
             }
@@ -57,7 +77,8 @@ public sealed class ManagePipelinesViewModel(MonitorViewModel monitor) : Observa
         {
             throw new InvalidOperationException("Editing monitoring settings is available in live mode.");
         }
-        await monitor.Engine.UpdateWatchAsync(selected.Key, Branch, Enabled, cancellationToken);
+        await monitor.Engine.UpdateWatchAsync(selected.Key, Branch, Enabled, cancellationToken,
+            selected.CanEditBranch ? new(CleanupStatus, NewerRun, HideDeletedBranches) : null);
         await ReloadAsync(cancellationToken);
     }
 

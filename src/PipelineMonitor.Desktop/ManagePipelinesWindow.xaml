@@ -72,6 +72,21 @@
                                  Margin="0,6,0,6" AutomationProperties.Name="Monitored branch filter" />
                         <TextBlock Text="Blank = all branches. Only pipeline selections have a branch filter. Changing it starts a new silent baseline."
                                    Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                        <TextBlock Text="All runs age out after 30 days (from queue time)."
+                                   Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,12,0,0" />
+                        <StackPanel Visibility="{Binding CanEditBranch, Converter={StaticResource VisibleWhenTrue}}" Margin="0,14,0,0">
+                            <TextBlock Text="RUN CLEANUP" Style="{StaticResource SectionLabel}" />
+                            <TextBlock Text="Hide a run when all selected conditions match." Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,4,0,8" />
+                            <TextBlock Text="Run status" />
+                            <ComboBox ItemsSource="{Binding CleanupStatuses}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                      SelectedValue="{Binding CleanupStatus}" AutomationProperties.Name="Cleanup run status" Margin="0,4,0,8" />
+                            <TextBlock Text="Newer run has started" />
+                            <ComboBox ItemsSource="{Binding NewerRunScopes}" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                      SelectedValue="{Binding NewerRun}" AutomationProperties.Name="Cleanup newer run scope" Margin="0,4,0,6" />
+                            <TextBlock Text="Any status + Not required disables this rule." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                            <CheckBox Content="Hide runs of deleted Git branches" IsChecked="{Binding HideDeletedBranches}" Margin="0,10,0,4" />
+                            <TextBlock Text="Azure Repos only; requires Code (Read) access." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
                 </ScrollViewer>

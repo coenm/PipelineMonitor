@@ -15,6 +15,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using PipelineMonitor.Core;
 using PipelineMonitor.Desktop.ViewModels;
 
 public partial class MainWindow : Window
@@ -34,6 +35,7 @@ public partial class MainWindow : Window
     private bool _exitRequested;
     private readonly CancellationTokenSource _lifetime = new();
     private Task _refreshTask = Task.CompletedTask;
+    private Task _addTask = Task.CompletedTask;
     private Task _topmostSaveTask = Task.CompletedTask;
     private bool _exiting;
 
@@ -250,6 +252,7 @@ public partial class MainWindow : Window
         _timer.Stop();
         _lifetime.Cancel();
         await _refreshTask;
+        await _addTask;
         await _activationWindow.PendingSave;
         try
         {
@@ -270,17 +273,57 @@ public partial class MainWindow : Window
         OpenAddPipeline();
     }
 
-    private void OnManagePipelines(object sender, RoutedEventArgs e) =>
-        new ManagePipelinesWindow(_viewModel) { Owner = this }.ShowDialog();
+    private void OnManagePipelines(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ManagePipelinesWindow(_viewModel) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.SelectionToAdd is Watch selection)
+        {
+            AddSelection(selection);
+        }
+    }
 
     private void OpenAddPipeline(string text = "")
     {
         Window dialog = _viewModel.IsDemo ? new AddPipelineWindow(_viewModel, text) : new AddDevOpsPipelineWindow(_viewModel, text);
         dialog.Owner = this;
         dialog.ShowDialog();
+        if (dialog is AddDevOpsPipelineWindow { SelectionToAdd: Watch selection })
+        {
+            AddSelection(selection);
+        }
+    }
+
+    private void AddSelection(Watch selection)
+    {
+        Task addition = _viewModel.AddSelectionAsync(selection, _lifetime.Token);
+        _addTask = _addTask.IsCompletedSuccessfully ? addition : Task.WhenAll(_addTask, addition);
     }
 
     private void OnOpenRun(object sender, RoutedEventArgs e) => OpenRun(_viewModel.SelectedPipeline);
+
+    private void OnRunRowLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: PipelineViewModel { AnimateArrival: true } row } element)
+        {
+            row.AnimateArrival = false;
+            if (SystemParameters.ClientAreaAnimation)
+            {
+                element.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(450))
+                {
+                    FillBehavior = FillBehavior.Stop,
+                });
+            }
+        }
+    }
+
+    private void OnNewerRuns(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: PipelineViewModel { HasNewerRuns: true } row })
+        {
+            new NewerRunsWindow(_viewModel, row) { Owner = this }.ShowDialog();
+        }
+    }
 
     private void OnRunDoubleClick(object sender, MouseButtonEventArgs e)
     {

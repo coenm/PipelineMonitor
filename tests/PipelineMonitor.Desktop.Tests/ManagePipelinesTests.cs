@@ -14,7 +14,7 @@ public sealed class ManagePipelinesTests
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Overview_ShouldKeepLatestPerBranch_ActiveAndPinnedRuns_WithoutDuplicates()
+    public async Task Overview_ShouldHideSupersededSuccesses_KeepFailuresAndPins_WithoutDuplicates()
     {
         var clock = new TestClock();
         RunSnapshot Completed(int id, string branch, int queuedMinutes) => FakePipelineProvider.Run(id, PipelineStatus.Succeeded, branch) with
@@ -42,11 +42,11 @@ public sealed class ManagePipelinesTests
         var monitor = new MonitorViewModel(notifications, engine, provider);
         await monitor.InitializeAsync(Cancellation);
 
-        Assert.Equal(new[] { 101, 103, 106, 105, 104, 102 }, monitor.VisiblePipelines.Select(row => row.RunId));
+        Assert.Equal(new[] { 101, 103, 100, 106, 105, 104, 102 }, monitor.VisiblePipelines.Select(row => row.RunId));
         Assert.True(monitor.VisiblePipelines.Single(row => row.RunId == 102).IsPinned);
         Assert.Single(monitor.GroupedPipelines.Groups!);
         monitor.Filter = "Needs attention";
-        Assert.DoesNotContain(monitor.VisiblePipelines, row => row.RunId == 100);
+        Assert.Contains(monitor.VisiblePipelines, row => row.RunId == 100);
         monitor.Filter = "All pipelines";
         monitor.VisiblePipelines[0].Group.IsExpanded = false;
         monitor.SelectedPipeline = monitor.VisiblePipelines.Single(row => row.RunId == 106);
@@ -55,7 +55,7 @@ public sealed class ManagePipelinesTests
         provider.Runs[6] = provider.Runs[6] with { Status = PipelineStatus.Failed, FinishedAt = clock.Now };
         await monitor.RefreshAsync(Cancellation);
 
-        Assert.DoesNotContain(monitor.VisiblePipelines, row => row.RunId == 106);
+        Assert.Equal(RunState.Failed, monitor.VisiblePipelines.Single(row => row.RunId == 106).State);
         Assert.Contains(notifications.Sent, notification => notification.Title == "Run failed");
         Assert.False(monitor.VisiblePipelines[0].Group.IsExpanded);
         Assert.Contains(monitor.SelectedPipeline, monitor.VisiblePipelines);
@@ -95,8 +95,7 @@ public sealed class ManagePipelinesTests
         var monitor = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
         await monitor.InitializeAsync(Cancellation);
 
-        Assert.Equal(2, monitor.VisiblePipelines.Count);
-        Assert.Equal(102, monitor.VisiblePipelines.Single(row => row.PipelineKey == FakePipelineProvider.Pipeline.Key).RunId);
+        Assert.Equal(new[] { 102, 101 }, monitor.VisiblePipelines.Where(row => row.PipelineKey == FakePipelineProvider.Pipeline.Key).Select(row => row.RunId));
         Assert.Equal(100, monitor.VisiblePipelines.Single(row => row.PipelineKey == other.Key).RunId);
         Assert.Equal(2, monitor.GroupedPipelines.Groups!.Count);
     }

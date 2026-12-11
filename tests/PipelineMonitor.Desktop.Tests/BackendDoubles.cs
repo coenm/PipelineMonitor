@@ -38,7 +38,10 @@ internal sealed class FakePipelineProvider : IPipelineProvider
     public int ListCalls { get; private set; }
     public int DetailCalls { get; private set; }
     public TaskCompletionSource? ListGate { get; set; }
+    public TaskCompletionSource? ListStarted { get; set; }
     public int? ResolvedRunId { get; set; }
+    public HashSet<string> DeletedBranches { get; } = [];
+    public ProviderException? BranchError { get; set; }
 
     public Task ValidateAccessAsync(string organization, string project, string token, CancellationToken cancellationToken) => Task.CompletedTask;
     public Task<SearchPage> SearchAsync(string organization, string project, string query, string? continuationToken, CancellationToken cancellationToken) =>
@@ -48,6 +51,7 @@ internal sealed class FakePipelineProvider : IPipelineProvider
     public async Task<IReadOnlyList<RunSnapshot>> ListRunsAsync(PipelineReference pipeline, DateTimeOffset? since, CancellationToken cancellationToken)
     {
         ListCalls++;
+        ListStarted?.TrySetResult();
         if (ListGate is not null)
         {
             await ListGate.Task.WaitAsync(cancellationToken);
@@ -67,6 +71,9 @@ internal sealed class FakePipelineProvider : IPipelineProvider
         }
         return Task.FromResult(Runs.Single(run => run.Id == runId && run.Pipeline.Key == pipeline.Key));
     }
+
+        public Task<bool> BranchExistsAsync(PipelineReference pipeline, Guid repositoryId, string branch, CancellationToken cancellationToken) =>
+            BranchError is null ? Task.FromResult(!DeletedBranches.Contains(branch)) : Task.FromException<bool>(BranchError);
 
     public static RunSnapshot Run(int id = 100, PipelineStatus status = PipelineStatus.Running, string branch = "refs/heads/main") =>
         new(Pipeline, id, id.ToString(), branch, status, DateTimeOffset.Parse("2026-11-30T08:00:00Z"),

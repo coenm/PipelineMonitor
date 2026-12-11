@@ -1,6 +1,7 @@
 namespace PipelineMonitor.Desktop.Tests;
 
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using PipelineMonitor.Core;
@@ -9,6 +10,86 @@ using Xunit;
 
 public sealed class MonitorViewModelTests
 {
+    [Fact]
+    public async Task AddSelection_ShouldShowProgressUntilSlowFirstSyncUpdatesTheOverview()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var provider = new FakePipelineProvider
+        {
+            Runs = [FakePipelineProvider.Run()],
+            ListStarted = new(TaskCreationOptions.RunContinuationsAsynchronously),
+            ListGate = new(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(provider, store, new TestClock());
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await model.InitializeAsync(cancellation);
+        var dialog = new AddDevOpsPipelineViewModel(model, "commerce");
+        await dialog.SearchAsync(false, cancellation);
+        var selection = dialog.GetSelection();
+        Assert.Empty(store.State.Watches);
+
+        Task addition = model.AddSelectionAsync(selection, cancellation);
+        try
+        {
+            await provider.ListStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), cancellation);
+            Assert.False(addition.IsCompleted);
+            Assert.True(model.IsAddingSelection);
+            Assert.Equal(selection.Key, Assert.Single(store.State.Watches).Key);
+            Assert.Empty(model.VisiblePipelines);
+        }
+        finally
+        {
+            provider.ListGate.TrySetResult();
+            await addition;
+        }
+        Assert.False(model.IsAddingSelection);
+        Assert.Equal(100, Assert.Single(model.VisiblePipelines).RunId);
+    }
+
+    [Fact]
+    public async Task AddSelection_ShouldReportSaveFailureInStatusBarAndClearProgress()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var provider = new FakePipelineProvider();
+        var store = new MemoryStateStore();
+        using var engine = new MonitorEngine(provider, store, new TestClock());
+        var model = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await model.InitializeAsync(cancellation);
+        store.SaveFailure = new IOException("Disk unavailable");
+
+        await model.AddSelectionAsync(new(FakePipelineProvider.Pipeline), cancellation);
+
+        Assert.False(model.IsAddingSelection);
+        Assert.Contains("Disk unavailable", model.MonitorStatus);
+        Assert.Empty(model.VisiblePipelines);
+        Assert.Empty(store.State.Watches);
+        Assert.Equal(0, provider.ListCalls);
+    }
+
+    [Fact]
+    public async Task NewRows_ShouldAnimateOnDetectionButNotOnBaselineOrLaterPolls()
+    {
+        var cancellation = TestContext.Current.CancellationToken;
+        var clock = new TestClock();
+        var provider = new FakePipelineProvider { Runs = [FakePipelineProvider.Run()] };
+        using var engine = new MonitorEngine(provider, new MemoryStateStore(), clock);
+        await engine.InitializeAsync(cancellation);
+        await engine.AddAsync(new(FakePipelineProvider.Pipeline), cancellation);
+        var monitor = new MonitorViewModel(new RecordingWindowsNotifications(), engine, provider);
+        await monitor.InitializeAsync(cancellation);
+        Assert.False(Assert.Single(monitor.VisiblePipelines).AnimateArrival);
+
+        provider.Runs.Add(FakePipelineProvider.Run(101, PipelineStatus.Queued) with { StartedAt = null });
+        clock.Advance();
+        await monitor.RefreshAsync(cancellation);
+        Assert.Equal(101, Assert.Single(monitor.VisiblePipelines, row => row.AnimateArrival).RunId);
+
+        clock.Advance();
+        await monitor.RefreshAsync(cancellation);
+        Assert.DoesNotContain(monitor.VisiblePipelines, row => row.AnimateArrival);
+    }
+
     [Theory]
     [InlineData(0, 6, PipelineStatus.Running, 0)]
     [InlineData(1, 6, PipelineStatus.Running, 1.0 / 6)]

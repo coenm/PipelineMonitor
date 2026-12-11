@@ -77,7 +77,8 @@ public sealed class StorageTests
             {
                 Preferences = new() { ShowInTaskbar = false, ActivePollSeconds = 17,
                     ShowHoverButton = false, HoverButtonLeft = -150, HoverButtonTop = 250 },
-                Watches = [new(FakePipelineProvider.Pipeline) { Enabled = false, Checkpoint = new TestClock().Now, Runs = [FakePipelineProvider.Run()] }],
+                Watches = [new(FakePipelineProvider.Pipeline) { Enabled = false, Checkpoint = new TestClock().Now,
+                    Cleanup = new(PipelineStatus.WaitingForApproval, NewerRunScope.SamePipeline, false) }],
                 NotifiedEvents = ["test-event"],
             };
             var stage = new StageSnapshot("deploy", "Deploy", 2, PipelineStatus.Running, null, null, null, "", [])
@@ -96,6 +97,7 @@ public sealed class StorageTests
             Assert.Equal(-150, loaded.Preferences.HoverButtonLeft);
             Assert.Equal(250, loaded.Preferences.HoverButtonTop);
             Assert.Equal(state.Watches[0].Checkpoint, loaded.Watches[0].Checkpoint);
+            Assert.Equal(state.Watches[0].Cleanup, loaded.Watches[0].Cleanup);
             Assert.Equal("test-event", Assert.Single(loaded.NotifiedEvents));
             Assert.Single(loaded.Watches[0].Runs);
             StageSnapshot loadedStage = Assert.Single(loaded.Watches[0].Runs[0].Stages);

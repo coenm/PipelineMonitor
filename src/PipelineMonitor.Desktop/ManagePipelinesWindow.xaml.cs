@@ -4,6 +4,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using PipelineMonitor.Core;
 using PipelineMonitor.Desktop.ViewModels;
 
 public partial class ManagePipelinesWindow : Window
@@ -12,6 +13,7 @@ public partial class ManagePipelinesWindow : Window
     private readonly ManagePipelinesViewModel _viewModel;
     private readonly CancellationTokenSource _lifetime = new();
     private bool _busy;
+    public Watch? SelectionToAdd { get; private set; }
 
     public ManagePipelinesWindow(MonitorViewModel monitor)
     {
@@ -58,6 +60,12 @@ public partial class ManagePipelinesWindow : Window
         Window dialog = _monitor.IsDemo ? new AddPipelineWindow(_monitor) : new AddDevOpsPipelineWindow(_monitor, "");
         dialog.Owner = this;
         dialog.ShowDialog();
+        if (dialog is AddDevOpsPipelineWindow { SelectionToAdd: Watch selection })
+        {
+            SelectionToAdd = selection;
+            Close();
+            return;
+        }
         await RunAsync(() => _viewModel.ReloadAsync(_lifetime.Token));
     }
 

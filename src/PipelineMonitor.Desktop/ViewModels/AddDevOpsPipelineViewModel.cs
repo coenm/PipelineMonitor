@@ -110,7 +110,7 @@ public sealed class AddDevOpsPipelineViewModel : ObservableObject
         OnlyThisRun = true;
     }
 
-    public async Task AddAsync(CancellationToken cancellationToken)
+    public Watch GetSelection()
     {
         PipelineReference pipeline = SelectedPipeline ?? throw new ArgumentException("Select a pipeline first.");
         if (OnlyThisRun && SelectedRun is null)
@@ -121,9 +121,6 @@ public sealed class AddDevOpsPipelineViewModel : ObservableObject
         {
             throw new ArgumentException("The selected run belongs to a different pipeline.");
         }
-        await _monitor.Engine!.AddAsync(new Watch(pipeline, OnlyThisRun ? SelectedRun!.Id : null, OnlyThisRun ? "" : Branch.Trim()), cancellationToken);
-        _monitor.ConnectionOrganization = pipeline.Organization;
-        _monitor.ConnectionProject = pipeline.Project;
-        await _monitor.RefreshAsync(cancellationToken);
+        return new Watch(pipeline, OnlyThisRun ? SelectedRun!.Id : null, OnlyThisRun ? "" : Branch.Trim());
     }
 }

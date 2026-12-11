@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using PipelineMonitor.Core;
 using PipelineMonitor.Desktop.ViewModels;
 
 public partial class AddDevOpsPipelineWindow : Window
@@ -14,6 +15,7 @@ public partial class AddDevOpsPipelineWindow : Window
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DispatcherTimer _debounce = new() { Interval = TimeSpan.FromMilliseconds(450) };
     private bool _busy;
+    public Watch? SelectionToAdd { get; private set; }
 
     public AddDevOpsPipelineWindow(MonitorViewModel monitor, string initialQuery)
     {
@@ -63,11 +65,22 @@ public partial class AddDevOpsPipelineWindow : Window
         Message.Text = "Select a run from the list. For an older run, paste its URL.";
     });
 
-    private async void OnAdd(object sender, RoutedEventArgs e) => await RunAsync(async () =>
+    private void OnAdd(object sender, RoutedEventArgs e)
     {
-        await _viewModel.AddAsync(_lifetime.Token);
-        Message.Text = "Selection saved. The monitor shows synchronization progress and any connection errors.";
-    });
+        if (_busy)
+        {
+            return;
+        }
+        try
+        {
+            SelectionToAdd = _viewModel.GetSelection();
+            Close();
+        }
+        catch (ArgumentException exception)
+        {
+            Message.Text = exception.Message;
+        }
+    }
 
     private async Task RunAsync(Func<Task> operation)
     {

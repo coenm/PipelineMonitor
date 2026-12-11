@@ -1,0 +1,36 @@
+<Window x:Class="PipelineMonitor.Desktop.NewerRunsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Newer runs on this branch" Width="520" Height="370" MinWidth="480" MinHeight="290"
+        Style="{StaticResource {x:Type Window}}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid Margin="20">
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <StackPanel Margin="0,0,0,12">
+            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="18" TextWrapping="Wrap" />
+            <TextBlock Text="{Binding Branch}" Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+        </StackPanel>
+        <ListBox x:Name="Runs" Grid.Row="1" ItemsSource="{Binding NewerRuns}" SelectedIndex="0"
+                 Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
+                 BorderBrush="{DynamicResource LineBrush}" AutomationProperties.Name="Newer runs on this branch">
+            <ListBox.ItemTemplate>
+                <DataTemplate>
+                    <StackPanel Margin="6">
+                        <TextBlock Text="{Binding Number, StringFormat={}#{0}}" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource MutedText}">
+                            <Run Text="{Binding Status, Mode=OneWay}" /><Run Text=" / Started " />
+                            <Run Text="{Binding StartedAt.LocalDateTime, Mode=OneWay, StringFormat={}{0:g}}" />
+                        </TextBlock>
+                    </StackPanel>
+                </DataTemplate>
+            </ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel Grid.Row="2" Margin="0,8,0,0">
+            <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource AmberBrush}" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel x:Name="Actions" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                <Button Content="Close" IsCancel="True" Margin="0,0,8,0" />
+                <Button Content="Replace current run" Click="OnReplace" Margin="0,0,8,0" />
+                <Button Content="Add run" Click="OnAdd" Style="{StaticResource PrimaryButton}" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

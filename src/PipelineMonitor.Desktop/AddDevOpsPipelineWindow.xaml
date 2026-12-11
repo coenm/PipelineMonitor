@@ -62,7 +62,7 @@
         </ListBox>
         <StackPanel Grid.Row="2" Margin="0,12,0,0">
             <CheckBox Content="Follow one specific run only" IsChecked="{Binding OnlyThisRun}" />
-            <TextBlock Text="Unchecked: follow the pipeline. Show the latest run per branch and all active runs." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
+            <TextBlock Text="Unchecked: follow the pipeline and add future runs automatically. Edit cleanup rules in Manage pipelines." Style="{StaticResource MutedText}" TextWrapping="Wrap" />
             <DockPanel Margin="0,8,0,8">
                 <Button DockPanel.Dock="Right" Content="Load recent runs" Click="OnLoadRuns" Margin="8,0,0,0" />
                 <ComboBox ItemsSource="{Binding Runs}" SelectedItem="{Binding SelectedRun}" DisplayMemberPath="Number"
