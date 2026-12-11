@@ -144,10 +144,11 @@
                                  Background="Transparent" Foreground="{DynamicResource TextBrush}" BorderThickness="0" Padding="0" HorizontalContentAlignment="Stretch"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Monitored pipelines">
                             <ListBox.Resources>
-                                <Style TargetType="ScrollBar">
+                                <Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding DataContext.IsPassiveOverlay, RelativeSource={RelativeSource AncestorType=Window}}" Value="True">
                                             <Setter Property="Opacity" Value="0" />
+                                            <Setter Property="IsHitTestVisible" Value="False" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
